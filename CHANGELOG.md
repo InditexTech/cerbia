@@ -14,6 +14,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Added opt-in configurable retries for Decisions and SystemOne API clients and
+  scanners, with immutable defaults for transient HTTP statuses and controls for
+  transport failures, backoff, elapsed-time budget, and `Retry-After`. Retries
+  are disabled by default.
+- Added sanitized API failure diagnostics with target, status, attempt count, and
+  fixed validation and transport reasons; retry attempts are logged at `DEBUG`
+  and terminal failures at `ERROR` (#73).
+
 ## [0.7.1] - 2026-11-19
 
 ### Fixed
