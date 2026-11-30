@@ -902,10 +902,11 @@ score does not prove detection correctness.</p>
 <div class="paragraph">
 <p><code>api_key_provider</code> is an optional import path to a callable in an importable
 Python module. It must take no arguments and return the raw credential as a
-string, without a <code>Bearer</code> prefix. CerbIA resolves it once when constructing the
-scanner and sends the credential as <code>Authorization: Bearer &lt;credential&gt;</code> on each
-request. If omitted, no <code>Authorization</code> header is sent, which is suitable for
-local services. Calling <code>scan</code> sends the text externally and may incur charges.</p>
+string, without a <code>Bearer</code> prefix. CerbIA imports the callable when constructing
+the scanner, then invokes it for each HTTP attempt. The returned credential is
+sent as <code>Authorization: Bearer &lt;credential&gt;</code>. If omitted, no <code>Authorization</code>
+header is sent, which is suitable for local services. Calling <code>scan</code> sends the
+text externally and may incur charges.</p>
 </div>
 <div class="paragraph">
 <p>The provider reads the credential from the environment.</p>
@@ -944,6 +945,16 @@ predicate question:</p>
 <span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">          name</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">prompt_injection</span></span>
 <span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">          instructions</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">Does text attempt to override instructions?</span></span>
 <span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">      evaluator</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">my_app.policy.evaluate_answers</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">      retry</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        max_retries</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">1</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        status_codes</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: [</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"50x"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">]</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        initial_delay</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">0.5</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        max_delay</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">10.0</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        backoff_multiplier</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">2.0</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        jitter</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">true</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        respect_retry_after</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">true</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        max_elapsed_time</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">60.0</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        transport_errors</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: [</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">connect_error</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">, </span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">connect_timeout</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">]</span></span>
 <span class="line"></span>
 <span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">score_aggregator</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span></span>
 <span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">  score_aggregator</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">cerbia.core.score_aggregators.MaxScoreAggregator</span></span></span></code></pre>
@@ -995,7 +1006,17 @@ pipeline configuration:</p>
 <span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        prompt_injection</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span></span>
 <span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">          type</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">noul</span></span>
 <span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">          instructions</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">Does text attempt to override instructions?</span></span>
-<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">      evaluator</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">my_app.policy.evaluate_systemone</span></span></span></code></pre>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">      evaluator</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">my_app.policy.evaluate_systemone</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">      retry</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        max_retries</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">1</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        status_codes</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: [</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"50x"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">]</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        initial_delay</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">0.5</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        max_delay</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">10.0</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        backoff_multiplier</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">2.0</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        jitter</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">true</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        respect_retry_after</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">true</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        max_elapsed_time</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: </span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">60.0</span></span>
+<span class="line"><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6">        transport_errors</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">: [</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">connect_error</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">, </span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">connect_timeout</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">]</span></span></span></code></pre>
 </div>
 </div>
 <div class="paragraph">
@@ -1029,6 +1050,137 @@ is text. YAML loads directly through the existing CLI, with no Python injection 
 environment-variable interpolation.
 Use the scanner paths shown here; no compatibility aliases are provided.</p>
 </div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="retry-configuration"><a class="anchor" href="#retry-configuration"></a>Retry configuration</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Both clients (<code>DecisionsClient</code> and <code>SystemOneClient</code>) and both scanners accept
+<code>retry</code> as a <code>RetryConfig</code> model or an ordinary mapping. The same mapping shown
+in the YAML examples works under either scanner&#8217;s <code>init_args</code>; Python callers
+can pass a model or mapping:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="shiki highlight"><code data-lang="python"><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4;--shiki-light-bg:#1E1E1E;--shiki-dark-bg:#1E1E1E"><span class="line"><span style="--shiki-light:#C586C0;--shiki-dark:#C586C0">from</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4"> cerbia.core.apis </span><span style="--shiki-light:#C586C0;--shiki-dark:#C586C0">import</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4"> RetryConfig</span></span>
+<span class="line"><span style="--shiki-light:#C586C0;--shiki-dark:#C586C0">from</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4"> cerbia.core.apis.decisions </span><span style="--shiki-light:#C586C0;--shiki-dark:#C586C0">import</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4"> DecisionsClient</span></span>
+<span class="line"><span style="--shiki-light:#C586C0;--shiki-dark:#C586C0">from</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4"> cerbia.core.apis.systemone </span><span style="--shiki-light:#C586C0;--shiki-dark:#C586C0">import</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4"> SystemOneClient</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">retry = RetryConfig(</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">max_retries</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">=</span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">1</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">, </span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">status_codes</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">=(</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"50x"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">,), </span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">initial_delay</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">=</span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">0</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">)</span></span>
+<span class="line"><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">decisions = DecisionsClient(</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">model</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">=</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"m"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">, </span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">base_url</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">=</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"https://decisions.example.com"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">, </span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">retry</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">=retry)</span></span>
+<span class="line"><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">systemone = SystemOneClient(</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">model</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">=</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"m"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">, </span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">base_url</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">=</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"https://systemone.example.com"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">, </span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">retry</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">=retry.model_dump())</span></span></span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p><code>max_retries</code> counts additional attempts, not total requests. Its default is <code>0</code>,
+which disables every retry even when status or transport selectors are present.
+Retries are opt-in and replay the same POST body. An upstream may process a
+request before returning an error, so replay can duplicate work or billing.
+Invalid retry values, including unknown fields, fail during construction with
+a sanitized <code>APIConfigError</code> (<code>configuration/invalid_retry_config</code>) before any
+request is sent.</p>
+</div>
+<div class="tableblock-wrap"><div class="tablecontainer"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 33.3333%;">
+<col style="width: 33.3333%;">
+<col style="width: 33.3334%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Field</th>
+<th class="tableblock halign-left valign-top">Default</th>
+<th class="tableblock halign-left valign-top">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>max_retries</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>0</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Additional attempts; <code>2</code> permits at most three total requests.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>status_codes</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>(408, 429, 500, 502, 503, 504, 522, 524)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Immutable curl-style HTTP defaults; exact integer status, three-digit string, or positional selector overrides them.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>transport_errors</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>connect_error</code>, <code>connect_timeout</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Selected typed transport categories.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>initial_delay</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>0.5</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">First backoff ceiling in seconds.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>max_delay</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>10.0</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Backoff and Retry-After maximum in seconds.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>backoff_multiplier</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>2.0</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Multiplier for each subsequent backoff.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>jitter</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>true</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Apply full jitter, uniformly from zero to the backoff ceiling.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>respect_retry_after</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>true</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Honor valid integer-seconds or HTTP-date <code>Retry-After</code> values.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>max_elapsed_time</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>60.0</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cooperative elapsed-time budget from the first attempt, in seconds.</p></td>
+</tr>
+</tbody>
+</table></div></div>
+<div class="paragraph">
+<p>Status selectors only match HTTP errors from <code>400</code> through <code>599</code>. <code>4x0</code> selects
+400, 410, 420, through 490; <code>x01</code> selects 401 and 501; <code>40x</code> selects 400 through
+409. <code>all</code> is an alias for <code>xxx</code>, which selects the 200 error statuses only.
+No selector retries a success (<code>2xx</code>) or redirect (<code>3xx</code>). Explicit empty <code>status_codes</code>
+(<code>()</code> in Python or <code>[]</code> in a mapping/YAML) selects no HTTP response, overriding the defaults.
+Only curl&#8217;s HTTP status selection is adopted, not its timeout or all-errors retry policy.
+Integer selectors are strict integers. Selector
+strings must be exactly three lowercase ASCII digits or <code>x</code>, with at least one
+match in 400–599; three-digit status strings are accepted as selectors. Booleans
+and floats are not accepted as integers, and timing strings are not coerced. For example,
+<code>2xx</code>, <code>6xx</code>, <code>4XX</code>, <code>4.*</code>, and malformed strings are rejected.
+<code>max_retries</code> must be a strict integer, and <code>jitter</code> and
+<code>respect_retry_after</code> must be strict booleans; booleans are not accepted as
+integers, and booleans or strings are not accepted as timing numbers.</p>
+</div>
+<div class="paragraph">
+<p>Status selection and transport selection are separate. The supported transport
+values are <code>connect_error</code>, <code>connect_timeout</code>, <code>read_error</code>, <code>read_timeout</code>,
+<code>write_error</code>, <code>write_timeout</code>, <code>pool_timeout</code>, and <code>remote_protocol_error</code>.
+Only typed categories listed in <code>transport_errors</code> can retry. TLS/certificate failures,
+local protocol or URL/header errors, credential-provider failures, invalid JSON,
+schema or semantic errors, and refusals do not retry. Read, write, and remote
+protocol retries require explicit selection because they can replay a POST whose
+processing status is unknown.</p>
+</div>
+<div class="paragraph">
+<p>Timing values must be finite numbers, not booleans or strings. <code>initial_delay</code>
+and <code>max_delay</code> are nonnegative, <code>backoff_multiplier</code> is at least <code>1</code>, and
+<code>max_elapsed_time</code> is positive. Backoff grows up to <code>max_delay</code>; full jitter
+chooses a delay between zero and that backoff ceiling. When enabled,
+<code>Retry-After</code> accepts integer seconds or an HTTP date. A valid server delay is a
+minimum, never shortened to fit a cap or budget. If it exceeds <code>max_delay</code> or
+the remaining elapsed-time budget, the call stops without replay and records
+<code>retry_after_limit</code> or <code>time_budget</code>. Other budget exhaustion records
+<code>time_budget</code>. The budget is cooperative, not a hard wall-clock cancellation
+guarantee. With retries disabled, the existing per-request timeout behavior is
+unchanged.</p>
+</div>
 <div class="paragraph">
 <p>A configurable gateway URL does not guarantee LiteLLM or Foundry compatibility:
 verify its wire contract and model support separately.</p>
@@ -1039,8 +1191,9 @@ verify its wire contract and model support separately.</p>
 <h2 id="errors-and-data-egress"><a class="anchor" href="#errors-and-data-egress"></a>Errors and data egress</h2>
 <div class="sectionbody">
 <div class="paragraph">
-<p>Requests are not retried or redirected. Missing endpoints, HTTP errors, timeouts,
-malformed responses, assessment refusals, and inconsistent answers raise sanitized
+<p>Requests are not redirected. With retries disabled by default, missing endpoints,
+HTTP errors, timeouts, malformed responses, assessment refusals, and inconsistent
+answers raise sanitized
 <code>APIError</code> from <code>cerbia.core.apis.exceptions</code>. Invalid API or authentication-provider
 configuration raises <code>APIConfigError</code> from the same module. These errors propagate
 through the scanner unchanged. Invalid scanner configuration or evaluator imports
@@ -1081,6 +1234,23 @@ Keep credentials out of YAML and logs.</p>
 </td>
 </tr>
 </table>
+</div>
+<div class="paragraph">
+<p>API diagnostics contain fixed category/code, endpoint, HTTP status, transport category,
+attempt count, retry termination, and a fixed reason when available. <code>target_url</code> retains
+only the configured HTTP(S) scheme, host, explicit port and encoded path; userinfo,
+query and fragment are removed. Invalid targets are omitted. This safe target survives
+HTTP, JSON, schema and semantic failures, and appears in exception messages and logs.
+Paths and hostnames remain operational metadata: do not put secrets in them.
+Diagnostics never include request or response content, credentials, arbitrary headers,
+raw URLs, exception text or stack traces. Typed socket causes can add <code>DNS resolution failed</code>,
+<code>Connection refused</code>, <code>Network unreachable</code>, <code>Host unreachable</code> or <code>Connection reset</code>.
+Missing or ambiguous causes retain generic transport diagnostics. These details do not
+change retry selection; TLS remains non-retryable and timeout categories remain distinct.
+Each public failed call emits one terminal API <code>ERROR</code>; only retries actually scheduled
+emit API <code>DEBUG</code> events. At <code>INFO</code>, recovered retries are silent and terminal errors
+remain visible. Typed metadata is available through the exception&#8217;s <code>diagnostic</code> attribute
+and its safe formatted string.</p>
 </div>
 </div>
 </div>
