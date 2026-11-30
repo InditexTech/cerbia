@@ -1,4 +1,5 @@
 import json
+import logging
 from types import ModuleType
 
 import httpx2
@@ -129,3 +130,44 @@ def test_failure_refusal_or_invalid_evidence_never_allows(
     assert isinstance(fallback, Fallback)
     assert fallback.calls == 0
     assert len(contract.requests) == 1
+
+
+@pytest.mark.parametrize("protocol", ["decisions", "systemone"])
+def test_log_only_failure_when_yaml_cascade_runner_receives_terminal_http(protocol, mock_http, caplog) -> None:
+    # Given
+    contract = Contract(protocol, ScanOutcome(risk_score=0.0, rationale="unused"))
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx2.Response(503, content=b"PRIVATE-BODY")
+
+    mock_http(handle)
+    runner = contract.runner(policy="block")
+    # When
+    result = runner.scan()
+    # Then
+    entry = result.entry_results[0]
+    assert not result.is_safe
+    assert entry.aggregated_score == 1.0
+    assert result.total_findings == 0
+    assert entry.findings == []
+    assert entry.skipped_scanners == []
+    wire = json.loads(result.model_dump_json())["entry_results"][0]
+    assert set(wire) == {"entry", "is_safe", "aggregated_score", "rationale", "findings", "skipped_scanners", "stages"}
+    assert "diagnostics" not in type(entry).model_fields
+    assert wire["stages"] == [{"id": "primary", "result": "block"}, {"id": "fallback", "result": "not_reached"}]
+    assert "PRIVATE-BODY" not in entry.model_dump_json() + caplog.text
+    assert (
+        len(
+            [
+                record
+                for record in caplog.records
+                if record.name.startswith("cerbia.core.apis.") and record.levelno == logging.ERROR
+            ]
+        )
+        == 1
+    )
+    assert len([record for record in caplog.records if record.levelno == logging.ERROR]) == 1
+    assert f"endpoint=/v1/{protocol} status_code=503 attempts=1" in caplog.text
+    assert len(requests) == 1

@@ -1,6 +1,7 @@
 from collections.abc import Iterable, Mapping
 from math import isclose
 
+from ..exceptions import ResponseValidationError
 from ._questions import NoulQuestion, SystemOneChoiceQuestion, SystemOneQuestion, SystemOneScoreQuestion
 from ._responses import NoulAnswer, SystemOneChoiceAnswer, SystemOneResponse, SystemOneScoreAnswer
 
@@ -18,7 +19,7 @@ def distribution(values: Iterable[float]) -> None:
         ValueError: If the sum differs from one by more than ``1e-4``.
     """
     if not isclose(sum(values), 1.0, rel_tol=0, abs_tol=1e-4):
-        raise ValueError("Invalid probability distribution")
+        raise ResponseValidationError(reason="Invalid probability distribution")
 
 
 def validate_choice(probabilities: Mapping[str, float], choice: str) -> None:
@@ -37,7 +38,7 @@ def validate_choice(probabilities: Mapping[str, float], choice: str) -> None:
     distribution(probabilities.values())
 
     if choice not in probabilities or probabilities[choice] < max(probabilities.values()):
-        raise ValueError("Inconsistent choice")
+        raise ResponseValidationError(reason="Inconsistent choice")
 
 
 def validate_score(probabilities: Mapping[int, float], score: float) -> None:
@@ -58,7 +59,7 @@ def validate_score(probabilities: Mapping[int, float], score: float) -> None:
 
     expected = sum(level * probability for level, probability in probabilities.items())
     if not 0 <= score <= len(probabilities) - 1 or not isclose(score, expected, rel_tol=0, abs_tol=1e-4):
-        raise ValueError("Inconsistent score")
+        raise ResponseValidationError(reason="Inconsistent score")
 
 
 def validate_systemone(questions: Mapping[str, SystemOneQuestion], response: SystemOneResponse) -> None:
@@ -76,7 +77,7 @@ def validate_systemone(questions: Mapping[str, SystemOneQuestion], response: Sys
             the requested rubric, or a choice distribution or score is inconsistent.
     """
     if response.answers.keys() != questions.keys():
-        raise ValueError("Answer IDs do not match")
+        raise ResponseValidationError(reason="Answer IDs do not match")
 
     for key, question in questions.items():
         answer = response.answers[key]
@@ -86,17 +87,17 @@ def validate_systemone(questions: Mapping[str, SystemOneQuestion], response: Sys
 
             case SystemOneChoiceQuestion(), SystemOneChoiceAnswer():
                 if answer.probabilities.keys() != question.criteria.keys():
-                    raise ValueError("Choice domain mismatch")
+                    raise ResponseValidationError(reason="Choice domain mismatch")
 
                 validate_choice(answer.probabilities, answer.choice)
 
             case SystemOneScoreQuestion(), SystemOneScoreAnswer():
                 legend = {str(index): criterion for index, criterion in enumerate(question.criteria)}
                 if answer.legend != legend or answer.probabilities.keys() != legend.keys():
-                    raise ValueError("Score domain or legend mismatch")
+                    raise ResponseValidationError(reason="Score domain or legend mismatch")
 
                 scores = {int(index): probability for index, probability in answer.probabilities.items()}
                 validate_score(scores, answer.score)
 
             case _:
-                raise ValueError("Answer type mismatch")
+                raise ResponseValidationError(reason="Answer type mismatch")

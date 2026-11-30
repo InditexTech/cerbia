@@ -2,9 +2,9 @@ import importlib
 from collections.abc import Mapping
 from typing import Annotated
 
-from pydantic import ConfigDict, Field, JsonValue, TypeAdapter
+from pydantic import ConfigDict, Field, JsonValue, StrictStr, TypeAdapter
 
-from ...apis._base import Identifier
+from ...apis import RetryConfig
 from ...apis.systemone import SystemOneClient, SystemOneQuestion
 from ...exceptions import CerbIAConfigError, CerbIAError
 from ...models.scans import ScanOutcome
@@ -25,6 +25,7 @@ class SystemOneScanner:
         severity (Severity): The severity level of the scan outcome.
         action (Action): The action to take based on the scan outcome.
         content_types (tuple[ContentType, ...] | list[str] | None): The content types to scan.
+        retry (RetryConfig | Mapping[str, JsonValue] | None): Keyword-only opt-in API retry policy.
 
     Attributes:
         scanner_id (str): The ID of the scanner.
@@ -38,9 +39,6 @@ class SystemOneScanner:
         APIConfigError: If API client or credential-provider configuration is invalid; propagates unchanged.
     """
 
-    _evaluator: SystemOneEvaluator
-    _questions: dict[Identifier, SystemOneQuestion]
-
     def __init__(
         self,
         questions: Mapping[str, SystemOneQuestion | JsonValue],
@@ -52,6 +50,7 @@ class SystemOneScanner:
         severity: Severity = Severity.HIGH,
         action: Action = Action.BLOCK,
         content_types: tuple[ContentType, ...] | list[str] | None = (ContentType.TEXT,),
+        retry: RetryConfig | Mapping[str, JsonValue] | None = None,
     ) -> None:
         self.scanner_id = "systemone"
         self.scanner_name = "System One"
@@ -61,7 +60,7 @@ class SystemOneScanner:
 
         try:
             self._questions = TypeAdapter(
-                Annotated[dict[Identifier, SystemOneQuestion], Field(min_length=1)],
+                Annotated[dict[Annotated[StrictStr, Field(min_length=1)], SystemOneQuestion], Field(min_length=1)],
                 config=ConfigDict(hide_input_in_errors=True),
             ).validate_python(questions)
 
@@ -91,6 +90,7 @@ class SystemOneScanner:
             base_url=base_url,
             timeout=timeout,
             api_key_provider=api_key_provider,
+            retry=retry,
         )
 
     def scan(self, text: str) -> ScanOutcome:
