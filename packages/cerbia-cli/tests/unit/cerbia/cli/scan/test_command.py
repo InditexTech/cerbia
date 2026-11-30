@@ -1,16 +1,24 @@
 import json
+import logging
+import sys
 from pathlib import Path
+from types import ModuleType
 from typing import TypedDict
-from unittest.mock import call
+from unittest.mock import call, patch
 
+import httpx2
 import pytest
 import typer
 from cerbia.cli import app
 from cerbia.cli.scan._command import scan
+from cerbia.core.apis import APIError
+from cerbia.core.apis.decisions import DecisionsResponse
+from cerbia.core.apis.systemone import SystemOneResponse
 from cerbia.core.config import LoaderConfig, ScannerConfig, ScoreAggregatorConfig, SimpleGateConfig
 from cerbia.core.exceptions import CerbIAError
 from cerbia.core.models.entries import Entry
 from cerbia.core.models.results import EntryResult, ScanResult
+from cerbia.core.models.scans import ScanOutcome
 from pydantic import TypeAdapter
 from typer.testing import CliRunner
 
@@ -502,3 +510,131 @@ def test_scan_hides_unexpected_component_construction_exceptions(tmp_path: Path)
     assert "Traceback" not in result.stderr
     assert "TypeError" not in result.stderr
     assert "EXCEPTION-TEXT-CANARY" in result.stderr
+
+
+def evaluate(response: DecisionsResponse | SystemOneResponse) -> ScanOutcome:
+    return ScanOutcome(risk_score=0, rationale="test evaluator")
+
+
+def api_key() -> str:
+    return "API-KEY-CANARY"
+
+
+@pytest.mark.parametrize(
+    ("protocol", "status", "policy", "exit_code"),
+    [
+        pytest.param("decisions", 429, "block", 1, id="block-decisions-429"),
+        pytest.param("systemone", 503, "skip", 0, id="skip-systemone-503"),
+        pytest.param("decisions", 503, "fail", 2, id="fail-decisions-503"),
+    ],
+)
+def test_scan_api_failure_when_yaml_scanner_receives_http_error(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    protocol: str,
+    status: int,
+    policy: str,
+    exit_code: int,
+) -> None:
+    # Given: a real YAML-configured API scanner and a mocked HTTPX2 response.
+    scanner, questions = {
+        "decisions": ("DecisionsScanner", "[{type: predicate, name: q, instructions: assess}]"),
+        "systemone": ("SystemOneScanner", "{q: {type: noul, instructions: assess}}"),
+    }[protocol]
+    config_path = tmp_path / "scan.yaml"
+    config_path.write_text(
+        f"""name: api-cli
+on_scanner_error: {policy}
+loaders:
+  - loader: cerbia.core.loaders.text.TextLoader
+    init_args: {{texts: [canary]}}
+scanners:
+  - scanner: cerbia.core.scanners.{protocol}.{scanner}
+    init_args:
+      questions: {questions}
+      evaluator: t5_policy.evaluate
+      model: test-model
+      base_url: https://assessment.invalid
+      api_key_provider: t5_policy.api_key
+score_aggregator:
+  score_aggregator: cerbia.core.score_aggregators.max.MaxScoreAggregator
+""",
+        encoding="utf-8",
+    )
+    policy_module = ModuleType("t5_policy")
+    policy_module.__dict__.update({"evaluate": evaluate, "api_key": api_key})
+    monkeypatch.setitem(sys.modules, "t5_policy", policy_module)
+    requests: list[httpx2.Request] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(status, content=b"PRIVATE-BODY-CANARY")
+
+    output_path = tmp_path / "result.json"
+    caplog.set_level(logging.ERROR, logger="cerbia.core.apis")
+    with httpx2.Client(transport=httpx2.MockTransport(respond)) as wire, patch("httpx2.post", wire.post):
+        # When: invoking the actual CLI with a fresh JSON destination.
+        result = CliRunner().invoke(
+            app,
+            ["scan", "--config", str(config_path), "--output", str(output_path)],
+        )
+
+    # Then: protocol/policy output semantics remain unchanged and logging stays API-owned.
+    assert result.exit_code == exit_code
+    assert len(requests) == 1
+    assert requests[0].headers["Authorization"] == "Bearer API-KEY-CANARY"
+    terminal_errors = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.ERROR
+        and (record.name.startswith("cerbia.core.apis.") or record.getMessage().startswith("API failure:"))
+    ]
+    assert len(terminal_errors) == 1
+    assert terminal_errors[0].name.startswith("cerbia.core.apis.")
+    assert terminal_errors[0].exc_info is None
+    assert terminal_errors[0].stack_info is None
+    log_output = logging.Formatter().format(terminal_errors[0])
+    assert "API failure: category=http code=http_status" in log_output
+    assert f"status_code={status}" in log_output
+    for output in (result.stderr, caplog.text, log_output):
+        assert "canary" not in output.lower()
+        assert "[/red]" not in output
+    assert result.stdout == ""
+
+    if exit_code == 2:
+        assert "scan failed: API request failed" in result.stderr
+        assert "category=http" in result.stderr and "code=http_status" in result.stderr
+        assert not output_path.exists()
+    else:
+        payload = json.loads(output_path.read_text(encoding="utf-8"))
+        assert len(payload["entry_results"]) == 1
+        entry = payload["entry_results"][0]
+        assert set(entry) == {
+            "entry",
+            "is_safe",
+            "aggregated_score",
+            "rationale",
+            "findings",
+            "skipped_scanners",
+            "stages",
+        }
+        assert entry["findings"] == []
+        assert payload["is_safe"] is (exit_code == 0)
+        serialized_result = json.dumps(payload)
+        assert "API-KEY-CANARY" not in serialized_result
+        assert "PRIVATE-BODY-CANARY" not in serialized_result
+
+
+def test_scan_legacy_api_error_when_diagnostic_is_absent(tmp_path: Path, mocker) -> None:
+    # Given: an externally constructed API error that retains the historical message.
+    config_path = _write_scan_config(tmp_path, ["canary"])
+    mocker.patch("cerbia.cli.scan._command.Runner").return_value.scan.side_effect = APIError()
+
+    # When: invoking scan with the historical API error.
+    result = CliRunner().invoke(app, ["scan", "--config", str(config_path)])
+
+    # Then: generic text and exit behavior stay unchanged without a diagnostic summary.
+    assert result.exit_code == 2
+    assert "scan failed: API request failed" in result.stderr
+    assert "API failure:" not in result.stderr
