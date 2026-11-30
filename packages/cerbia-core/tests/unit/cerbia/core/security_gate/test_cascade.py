@@ -1,12 +1,15 @@
 import gc
+import json
 import weakref
 
 import pytest
+from cerbia.core.apis import APIConfigError, APIError
 from cerbia.core.models.scans import ScanOutcome
 from cerbia.core.security_gate import CascadeExecutionError
 from cerbia.core.types import ContentType
 
 from .cascade_support import Aggregate, Leaf, leaf, numerical, runner, veto
+from .gate_support import diagnostic
 
 pytestmark = pytest.mark.unit
 
@@ -253,3 +256,47 @@ def test_interrupted_entry_releases_outcomes_and_gate_recovers(
     assert result.is_safe
     assert result.score == 0.0
     assert Leaf.calls == ["a", "tail", "a", "tail"]
+
+
+@pytest.mark.parametrize("error_type", [APIError, APIConfigError])
+def test_same_exception_when_fail_policy_propagates_api_error(error_type) -> None:
+    # Given
+    original = error_type(diagnostic=diagnostic())
+    gate = runner([numerical("last", [leaf("failure"), leaf("tail")])]).gate
+    Leaf.failures["failure"] = original
+    # When
+    with pytest.raises(error_type) as caught:
+        gate.scan("input")
+    # Then: no verdict, no exception replacement.
+    assert caught.value is original
+    assert caught.value.diagnostic == diagnostic()
+
+
+@pytest.mark.parametrize("error_type", [APIError, APIConfigError])
+def test_legacy_outcome_when_cascade_faults_after_deferred_findings(error_type) -> None:
+    # Given
+    gate = runner(
+        [
+            numerical("prior", [leaf("prior", 0.6)], final=False),
+            numerical("fault", [leaf("completed", 0.1), leaf("failure"), leaf("unrun")], final=False),
+            numerical("last", [leaf("unreached")]),
+        ],
+        policy="block",
+    ).gate
+    Leaf.failures["failure"] = error_type(diagnostic=diagnostic())
+    # When
+    verdict = gate.scan("PRIVATE-ENTRY")
+    # Then
+    assert "diagnostics" not in json.loads(verdict.model_dump_json())
+    assert [(item.scanner_id, item.stage) for item in verdict.findings] == [("prior", "prior"), ("completed", "fault")]
+    assert verdict.score == 1.0 and not verdict.is_safe
+    assert verdict.rationale == "Cascade stage fault: scanner_error"
+    assert verdict.skipped_scanners == []
+    assert verdict.stages is not None
+    assert [(item.result, item.score) for item in verdict.stages] == [
+        ("defer", 0.6),
+        ("block", None),
+        ("not_reached", None),
+    ]
+    assert Leaf.calls == ["prior", "completed", "failure"]
+    assert all("diagnostics" not in item for item in json.loads(verdict.model_dump_json())["stages"])
