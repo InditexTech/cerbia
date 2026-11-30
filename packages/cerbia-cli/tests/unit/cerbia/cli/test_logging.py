@@ -102,26 +102,49 @@ def test_configure_logging_preserves_host_root_state_by_default() -> None:
         root_logger.setLevel(original_level)
 
 
-def test_configure_logging_replaces_existing_handlers_when_explicit_file_is_requested(tmp_path: Path) -> None:
+def test_configure_logging_replaces_existing_handlers_when_explicit_file_is_requested(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.INFO)
     root_logger = logging.getLogger()
+    original_handlers = root_logger.handlers
+    monkeypatch.setattr(root_logger, "handlers", original_handlers[:])
     existing_handler = logging.NullHandler()
     root_logger.addHandler(existing_handler)
     log_path = tmp_path / "logs" / "command.log"
 
-    returned_path = configure_logging(None, log_path, Console(stderr=True))
+    try:
+        returned_path = configure_logging(None, log_path, Console(stderr=True))
 
-    assert returned_path == log_path
-    assert existing_handler not in root_logger.handlers
-    assert log_path.is_file()
+        assert returned_path == log_path
+        assert existing_handler not in root_logger.handlers
+        assert log_path.is_file()
+    finally:
+        for handler in root_logger.handlers[:]:
+            if isinstance(handler, logging.FileHandler) and handler not in original_handlers:
+                root_logger.removeHandler(handler)
+                handler.close()
 
 
-def test_configure_logging_truncates_existing_explicit_log_file(tmp_path: Path) -> None:
+def test_configure_logging_truncates_existing_explicit_log_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.INFO)
+    root_logger = logging.getLogger()
+    original_handlers = root_logger.handlers
+    monkeypatch.setattr(root_logger, "handlers", original_handlers[:])
     log_path = tmp_path / "command.log"
     log_path.write_text("STALE-LOG-CANARY\n", encoding="utf-8")
 
-    configure_logging(None, log_path, Console(stderr=True))
-    logging.getLogger("cerbia.cli.contract").warning("replacement record")
+    try:
+        configure_logging(None, log_path, Console(stderr=True))
+        logging.getLogger("cerbia.cli.contract").warning("replacement record")
 
-    contents = log_path.read_text(encoding="utf-8")
-    assert "STALE-LOG-CANARY" not in contents
-    assert "replacement record" in contents
+        contents = log_path.read_text(encoding="utf-8")
+        assert "STALE-LOG-CANARY" not in contents
+        assert "replacement record" in contents
+    finally:
+        for handler in root_logger.handlers[:]:
+            if isinstance(handler, logging.FileHandler) and handler not in original_handlers:
+                root_logger.removeHandler(handler)
+                handler.close()

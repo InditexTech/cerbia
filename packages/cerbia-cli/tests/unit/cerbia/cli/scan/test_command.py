@@ -272,23 +272,35 @@ def test_scan_reports_a_safe_real_core_result(tmp_path: Path) -> None:
     assert "SAFE" in result.stderr
 
 
-def test_scan_writes_info_milestone_to_log_file_without_spinner_artifacts(tmp_path: Path) -> None:
+def test_scan_writes_info_milestone_to_log_file_without_spinner_artifacts(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.INFO)
+    root_logger = logging.getLogger()
+    original_handlers = root_logger.handlers
+    monkeypatch.setattr(root_logger, "handlers", original_handlers[:])
     config_path = _write_scan_config(tmp_path, ["ordinary text"])
     log_path = tmp_path / "scan.log"
 
-    result = CliRunner().invoke(
-        app,
-        ["scan", "--config", str(config_path), "--log-level", "INFO", "--log-file", str(log_path)],
-    )
+    try:
+        result = CliRunner().invoke(
+            app,
+            ["scan", "--config", str(config_path), "--log-level", "INFO", "--log-file", str(log_path)],
+        )
 
-    log_output = log_path.read_text(encoding="utf-8")
-    assert result.exit_code == 0
-    assert "SAFE" in result.stderr
-    assert "Running scan..." in result.stderr
-    assert "Parsing configuration..." not in log_output
-    assert "Preparing components..." not in log_output
-    assert "Scanning..." not in log_output
-    assert "ordinary text" not in log_output
+        log_output = log_path.read_text(encoding="utf-8")
+        assert result.exit_code == 0
+        assert "SAFE" in result.stderr
+        assert "Running scan..." in result.stderr
+        assert "Parsing configuration..." not in log_output
+        assert "Preparing components..." not in log_output
+        assert "Scanning..." not in log_output
+        assert "ordinary text" not in log_output
+    finally:
+        for handler in root_logger.handlers[:]:
+            if isinstance(handler, logging.FileHandler) and handler not in original_handlers:
+                root_logger.removeHandler(handler)
+                handler.close()
 
 
 def test_scan_reports_an_unsafe_real_core_result(tmp_path: Path) -> None:
