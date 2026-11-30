@@ -4,7 +4,7 @@ from cerbia.core.security_gate._execution import CompletedScan, FailedScan, Unsu
 from cerbia.core.types import Action, ContentType, Severity
 from pydantic import ValidationError
 
-from .test_gate import _ScannerStub
+from .gate_support import _ScannerStub
 
 pytestmark = pytest.mark.unit
 
