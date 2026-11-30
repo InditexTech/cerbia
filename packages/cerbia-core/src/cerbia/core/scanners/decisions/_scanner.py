@@ -1,9 +1,10 @@
 import importlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Annotated
 
 from pydantic import ConfigDict, Field, JsonValue, TypeAdapter
 
+from ...apis import RetryConfig
 from ...apis._base import unique
 from ...apis.decisions import DecisionQuestion, DecisionsClient
 from ...exceptions import CerbIAConfigError, CerbIAError
@@ -27,6 +28,7 @@ class DecisionsScanner:
         severity (Severity): The severity level of the scan outcome.
         action (Action): The action to take based on the scan outcome.
         content_types (tuple[ContentType, ...] | list[str] | None): The content types to scan.
+        retry (RetryConfig | Mapping[str, JsonValue] | None): Keyword-only opt-in API retry policy.
 
     Attributes:
         scanner_id (str): The ID of the scanner.
@@ -40,9 +42,6 @@ class DecisionsScanner:
         APIConfigError: If API client or credential-provider configuration is invalid; propagates unchanged.
     """
 
-    _evaluator: DecisionsEvaluator
-    _questions: tuple[DecisionQuestion, ...]
-
     def __init__(
         self,
         questions: Sequence[DecisionQuestion | JsonValue],
@@ -54,6 +53,7 @@ class DecisionsScanner:
         severity: Severity = Severity.HIGH,
         action: Action = Action.BLOCK,
         content_types: tuple[ContentType, ...] | list[str] | None = (ContentType.TEXT,),
+        retry: RetryConfig | Mapping[str, JsonValue] | None = None,
     ) -> None:
         self.scanner_id = "decisions"
         self.scanner_name = "Decisions"
@@ -94,6 +94,7 @@ class DecisionsScanner:
             base_url=base_url,
             timeout=timeout,
             api_key_provider=api_key_provider,
+            retry=retry,
         )
 
     def scan(self, text: str) -> ScanOutcome:

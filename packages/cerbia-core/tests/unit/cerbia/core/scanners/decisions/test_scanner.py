@@ -1,10 +1,12 @@
 from types import ModuleType
 
+import httpx2
 import pytest
 from cerbia.core.apis.decisions import DecisionsResponse, PredicateQuestion
 from cerbia.core.exceptions import CerbIAConfigError, CerbIAError
 from cerbia.core.models.scans import ScanOutcome
 from cerbia.core.scanners import DecisionsScanner
+from cerbia.core.types import Action, ContentType, Severity
 
 pytestmark = pytest.mark.unit
 
@@ -113,3 +115,60 @@ def test_question_count_boundary_accepts_supported_count(count: int) -> None:
 def test_question_topology_rejects_empty_duplicate_over_limit_and_other_protocol(questions) -> None:
     with pytest.raises(CerbIAConfigError, match="Invalid Decisions scanner questions"):
         DecisionsScanner(questions, "application_policy.evaluate_answers", "m")
+
+
+def test_legacy_fields_when_all_arguments_are_positional(mock_http, application_outcome) -> None:
+    # Given / When: every legacy positional slot is populated with a non-default value.
+    scanner = DecisionsScanner(
+        [PredicateQuestion(name="q", instructions="Assess")],
+        "application_policy.evaluate_answers",
+        "m",
+        "https://assessment.test",
+        7,
+        None,
+        Severity.LOW,
+        Action.WARN,
+        [ContentType.TEXT],
+    )
+    # Then
+    assert (scanner.severity, scanner.action, scanner.content_types) == (Severity.LOW, Action.WARN, (ContentType.TEXT,))
+    assert scanner._api._http._retry.max_retries == 0
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx2.Response(
+            200,
+            json={
+                "model": "m",
+                "answers": [{"type": "predicate", "name": "q", "probability": 0.8}],
+                "usage": {
+                    "input_tokens": 1,
+                    "output_tokens": 0,
+                    "total_tokens": 1,
+                    "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+                    "output_tokens_details": {"reasoning_tokens": 0},
+                },
+            },
+        )
+
+    mock_http(handle)
+    assert scanner.scan("canary") is application_outcome
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("mapping", [True, False])
+def test_retry_forwarded_when_keyword_model_or_mapping(mapping: bool) -> None:
+    from cerbia.core.apis import RetryConfig
+
+    # Given
+    retry = RetryConfig(max_retries=1, status_codes=("4x0",), initial_delay=0)
+    # When
+    scanner = DecisionsScanner(
+        [PredicateQuestion(name="q", instructions="Assess")],
+        "application_policy.evaluate_answers",
+        "m",
+        retry=retry.model_dump() if mapping else retry,
+    )
+    # Then
+    assert scanner._api._http._retry == retry
