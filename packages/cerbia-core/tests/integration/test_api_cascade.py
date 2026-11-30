@@ -148,8 +148,11 @@ def test_log_only_failure_when_yaml_cascade_runner_receives_terminal_http(protoc
     result = runner.scan()
     # Then
     entry = result.entry_results[0]
-    assert not result.is_safe and entry.aggregated_score == 1.0 and result.total_findings == 0
-    assert entry.findings == [] and entry.skipped_scanners == []
+    assert not result.is_safe
+    assert entry.aggregated_score == 1.0
+    assert result.total_findings == 0
+    assert entry.findings == []
+    assert entry.skipped_scanners == []
     wire = json.loads(result.model_dump_json())["entry_results"][0]
     assert set(wire) == {"entry", "is_safe", "aggregated_score", "rationale", "findings", "skipped_scanners", "stages"}
     assert "diagnostics" not in type(entry).model_fields

@@ -42,7 +42,8 @@ def test_parse_response_rejects_invalid_json_with_completed_http_metadata(body: 
     assert (diagnostic.category, diagnostic.code, diagnostic.reason) == ("json", "invalid_json", None)
     assert (diagnostic.endpoint, diagnostic.status_code, diagnostic.attempts) == ("/v1/decisions", 201, 2)
     assert diagnostic.target_url == "https://api.test:8443/root/v1/decisions"
-    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
     assert CANARY not in str(caught.value)
 
 
@@ -66,7 +67,8 @@ def test_parse_response_rejects_schema_with_completed_http_metadata() -> None:
     assert (diagnostic.category, diagnostic.code, diagnostic.reason) == ("schema", "invalid_response_schema", None)
     assert diagnostic.target_url == "https://api.test:8443/root/v1/decisions"
     assert (diagnostic.endpoint, diagnostic.status_code, diagnostic.attempts) == ("/v1/decisions", 201, 2)
-    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
     assert CANARY not in str(caught.value)
 
 

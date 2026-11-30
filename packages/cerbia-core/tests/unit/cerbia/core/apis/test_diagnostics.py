@@ -1,8 +1,8 @@
 import logging
 
 import pytest
-from cerbia.core.apis import APIError
-from cerbia.core.apis._diagnostics import APIDiagnostic, format_diagnostic
+from cerbia.core.apis import APIConfigError, APIError
+from cerbia.core.apis._diagnostics import APIDiagnostic, format_diagnostic, sanitize_target_url
 from cerbia.core.apis.exceptions import log_api_failure
 from pydantic import ValidationError
 
@@ -138,14 +138,24 @@ def test_target_is_sanitized_when_diagnostic_is_constructed_or_copied(url, expec
     assert "CANARY" not in format_diagnostic(copied)
 
 
-def test_log_fields_are_sanitized_when_unvalidated_copy_is_attached(caplog) -> None:
+@pytest.mark.parametrize("value", [None, 123, True, b"https://api.test/check", ["https://api.test/check"]])
+def test_target_is_omitted_when_sanitizer_receives_nonstring(value) -> None:
+    # Given / When
+    target = sanitize_target_url(value)
+    # Then
+    assert target is None
+
+
+@pytest.mark.parametrize("error_type", [APIError, APIConfigError])
+def test_log_fields_are_sanitized_when_unvalidated_copy_is_attached(caplog, error_type) -> None:
     # Given: model_copy bypasses construction validation.
     diagnostic = APIDiagnostic(category="http", code="http_status", attempts=1).model_copy(
         update={"target_url": "https://USER-CANARY:PASS-CANARY@api.test/check?QUERY-CANARY#FRAGMENT-CANARY"}
     )
-    error = APIError(diagnostic=diagnostic)
+    error = error_type(diagnostic=diagnostic)
     # When
     log_api_failure(logging.getLogger("cerbia.test"), error)
     # Then
     assert caplog.records[0].target_url == "https://api.test/check"
+    assert "CANARY" not in caplog.text
     assert "CANARY" not in repr(caplog.records[0].__dict__)

@@ -289,7 +289,8 @@ def test_legacy_outcome_when_cascade_faults_after_deferred_findings(error_type) 
     # Then
     assert "diagnostics" not in json.loads(verdict.model_dump_json())
     assert [(item.scanner_id, item.stage) for item in verdict.findings] == [("prior", "prior"), ("completed", "fault")]
-    assert verdict.score == 1.0 and not verdict.is_safe
+    assert verdict.score == 1.0
+    assert not verdict.is_safe
     assert verdict.rationale == "Cascade stage fault: scanner_error"
     assert verdict.skipped_scanners == []
     assert verdict.stages is not None

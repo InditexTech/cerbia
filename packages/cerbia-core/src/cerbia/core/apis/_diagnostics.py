@@ -75,7 +75,7 @@ def sanitize_target_url(value: str | None) -> str | None:
     Returns:
         str | None: Sanitized target, or None when it cannot be parsed safely.
     """
-    if value is None or any(ord(character) < 32 or 127 <= ord(character) <= 159 for character in value):
+    if not isinstance(value, str) or any(ord(character) < 32 or 127 <= ord(character) <= 159 for character in value):
         return None
 
     try:

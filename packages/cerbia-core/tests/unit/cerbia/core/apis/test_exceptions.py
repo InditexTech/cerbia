@@ -30,9 +30,11 @@ def test_attaches_diagnostic_when_error_has_safe_metadata(error_type, code) -> N
     # When
     error = error_type(diagnostic=diagnostic)
     # Then
-    assert error.diagnostic is diagnostic
+    assert error.diagnostic == diagnostic
     assert error_type().diagnostic is None
-    assert validation_error.code == code and validation_error.reason == str(validation_error) == "Inconsistent score"
+    assert validation_error.code == code
+    assert validation_error.reason == "Inconsistent score"
+    assert str(validation_error) == "Inconsistent score"
     with pytest.raises(TypeError):
         error_type(diagnostic)
 
@@ -65,12 +67,32 @@ def test_includes_safe_diagnostic_when_error_is_rendered(error_type) -> None:
     assert "transport_error=" not in message
 
 
-def test_revalidates_diagnostic_before_rendering_untrusted_copy() -> None:
+@pytest.mark.parametrize("error_type", [APIError, APIConfigError])
+def test_revalidates_diagnostic_before_rendering_untrusted_copy(error_type) -> None:
     # Given
     diagnostic = APIDiagnostic(category="semantic", code="inconsistent_response", attempts=1)
+    copied = diagnostic.model_copy(update={"reason": "PRIVATE-CANARY"})
     # When / Then
-    with pytest.raises(ValidationError):
-        APIError(diagnostic=diagnostic.model_copy(update={"reason": "PRIVATE-CANARY"}))
+    with pytest.raises(ValidationError) as caught:
+        error_type(diagnostic=copied)
+    assert "PRIVATE-CANARY" not in str(caught.value)
+
+
+@pytest.mark.parametrize("error_type", [APIError, APIConfigError])
+def test_stores_sanitized_diagnostic_when_unvalidated_url_copy_is_provided(error_type) -> None:
+    # Given: model_copy deliberately bypasses URL validation.
+    diagnostic = APIDiagnostic(category="http", code="http_status", status_code=503, attempts=1)
+    copied = diagnostic.model_copy(
+        update={"target_url": "https://USER-CANARY:PASS-CANARY@api.test:8443/root/check?QUERY-CANARY#FRAGMENT-CANARY"}
+    )
+    # When
+    error = error_type(diagnostic=copied)
+    # Then
+    assert error.diagnostic is not None
+    assert error.diagnostic == diagnostic.model_copy(update={"target_url": "https://api.test:8443/root/check"})
+    assert "CANARY" not in repr(error.diagnostic.model_dump())
+    assert "target_url=https://api.test:8443/root/check" in str(error)
+    assert "CANARY" not in str(error)
 
 
 def test_omits_unavailable_metadata_when_error_is_rendered() -> None:
@@ -79,6 +101,8 @@ def test_omits_unavailable_metadata_when_error_is_rendered() -> None:
     # When
     message = str(error)
     # Then
-    assert "category=configuration" in message and "code=invalid_url" in message and "attempts=0" in message
+    assert "category=configuration" in message
+    assert "code=invalid_url" in message
+    assert "attempts=0" in message
     omitted_fields = ("endpoint", "status_code", "transport_error", "termination", "reason")
     assert all(f"{field}=" not in message for field in omitted_fields)

@@ -149,7 +149,9 @@ def test_terminal_traceback_includes_attempt_limit_metadata_without_sensitive_da
     assert (diagnostic.status_code, diagnostic.attempts, diagnostic.termination) == (503, 4, "attempt_limit")
     assert len(requests) == 4
     assert formatted.splitlines()[-1].endswith(str(caught.value))
-    assert "status_code=503" in formatted and "attempts=4" in formatted and "termination=attempt_limit" in formatted
+    assert "status_code=503" in formatted
+    assert "attempts=4" in formatted
+    assert "termination=attempt_limit" in formatted
     assert "PRIVATE-CANARY" not in formatted
     assert not [record for record in caplog.records if record.levelno >= 40]
     assert len(caplog.records) == 3
@@ -574,9 +576,10 @@ def test_zero_attempts_when_local_header_rejected(timing, monkeypatch) -> None:
     post = Mock()
     monkeypatch.setattr(httpx2, "post", post)
     monkeypatch.setattr("uuid.uuid4", lambda: "bad\r\nheader")
+    http = client(RetryConfig(max_retries=1), "uuid.uuid4")
     # When
     with pytest.raises(APIError) as caught:
-        client(RetryConfig(max_retries=1), "uuid.uuid4").request("{}")
+        http.request("{}")
     # Then
     assert caught.value.diagnostic.code == "invalid_credential"
     assert caught.value.diagnostic.attempts == 0
@@ -588,9 +591,10 @@ def test_sanitized_transport_error_when_body_cannot_encode(timing, monkeypatch) 
     requests: list[httpx2.Request] = []
     transport = httpx2.MockTransport(lambda request: requests.append(request) or httpx2.Response(200, content=b"{}"))
     monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", lambda self, request: transport.handle_request(request))
+    http = client(RetryConfig(max_retries=1))
     # When
     with pytest.raises(APIError) as caught:
-        client(RetryConfig(max_retries=1)).request("\ud800")
+        http.request("\ud800")
     # Then
     assert caught.value.diagnostic.category == "transport"
     assert caught.value.diagnostic.code == "transport_failure"
@@ -604,9 +608,10 @@ def test_no_replay_when_server_wait_exceeds_cap(value, limit_timing, monkeypatch
     # Given
     post = Mock(return_value=limit_response(retry_after=value))
     monkeypatch.setattr(httpx2, "post", post)
+    http = limit_client()
     # When
     with pytest.raises(APIError) as caught:
-        limit_client().request("{}")
+        http.request("{}")
     # Then
     assert post.call_count == 1
     assert caught.value.diagnostic.termination == "retry_after_limit"
@@ -662,9 +667,10 @@ def test_budget_when_exhausted_at_each_boundary(clocks, termination, count, limi
     limit_timing[0].side_effect = clocks
     post = Mock(return_value=limit_response())
     monkeypatch.setattr(httpx2, "post", post)
+    http = limit_client()
     # When
     with pytest.raises(APIError) as caught:
-        limit_client().request("{}")
+        http.request("{}")
     # Then
     assert post.call_count == count
     assert caught.value.diagnostic.attempts == count
@@ -729,9 +735,10 @@ def test_no_replay_when_status_is_not_selected(status, limit_timing, monkeypatch
     # Given
     post = Mock(return_value=limit_response(status))
     monkeypatch.setattr(httpx2, "post", post)
+    http = limit_client()
     # When
     with pytest.raises(APIError) as caught:
-        limit_client().request("{}")
+        http.request("{}")
     # Then
     assert post.call_count == 1
     assert caught.value.diagnostic.termination is None
@@ -756,9 +763,10 @@ def test_no_replay_when_server_minimum_equals_remaining_budget(limit_timing, mon
     # Given
     post = Mock(return_value=limit_response(retry_after="10"))
     monkeypatch.setattr(httpx2, "post", post)
+    http = limit_client(max_elapsed_time=10)
     # When
     with pytest.raises(APIError) as caught:
-        limit_client(max_elapsed_time=10).request("{}")
+        http.request("{}")
     # Then
     assert caught.value.diagnostic.termination == "time_budget"
     assert post.call_count == 1
@@ -769,14 +777,15 @@ def test_no_replay_when_server_minimum_equals_remaining_budget(limit_timing, mon
 def test_numeric_cap_when_fractional_or_zero(cap, wait, termination, limit_timing, monkeypatch) -> None:
     # Given
     monkeypatch.setattr(httpx2, "post", Mock(side_effect=[limit_response(retry_after=wait), limit_response(200)]))
+    http = limit_client(max_delay=cap)
     # When / Then
     if termination:
         with pytest.raises(APIError) as caught:
-            limit_client(max_delay=cap).request("{}")
+            http.request("{}")
         assert caught.value.diagnostic.termination == termination
         limit_timing[1].assert_not_called()
     else:
-        assert limit_client(max_delay=cap).request("{}").attempts == 2
+        assert http.request("{}").attempts == 2
         limit_timing[1].assert_called_once_with(0)
 
 
@@ -985,9 +994,10 @@ def test_explicit_http_selection_when_defaults_are_overridden(retry, status, cou
     # Given
     post = Mock(return_value=response(status))
     monkeypatch.setattr(httpx2, "post", post)
+    http = client(retry)
     # When
     with pytest.raises(APIError):
-        client(retry).request("{}")
+        http.request("{}")
     # Then
     assert post.call_count == count
 
@@ -1037,9 +1047,10 @@ def test_typed_reason_when_installed_core_backend_wraps_socket_error(cause, reas
     monkeypatch.setenv("NO_PROXY", "*")
     monkeypatch.setenv("no_proxy", "*")
     monkeypatch.setattr(socket, "create_connection", Mock(side_effect=cause))
+    http = client(RetryConfig(max_retries=1))
     # When
     with pytest.raises(APIError) as caught:
-        client(RetryConfig(max_retries=1)).request("{}")
+        http.request("{}")
     # Then
     diagnostic = caught.value.diagnostic
     assert diagnostic.reason == reason

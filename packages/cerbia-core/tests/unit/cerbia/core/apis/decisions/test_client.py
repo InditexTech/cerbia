@@ -123,7 +123,9 @@ def test_metadata_and_single_safe_log_when_protocol_fails(
     }
     diagnostic = caught.value.diagnostic
     assert diagnostic is not None
-    assert (diagnostic.category, diagnostic.code) == expected[phase]
+    expected_category, expected_code = expected[phase]
+    assert diagnostic.category == expected_category
+    assert diagnostic.code == expected_code
     assert (diagnostic.status_code, diagnostic.attempts) == (200, 1)
     assert diagnostic.target_url == f"https://assessment.test:8443/root/v1/{protocol}"
     assert len(requests) == 1
@@ -181,19 +183,12 @@ def test_unsafe_reason_is_rejected_before_logging_when_semantic_error_is_convert
 def test_single_constructor_log_when_configuration_invalid(protocol, field, value, code, mock_http, caplog) -> None:
     # Given
     mock_http(lambda request: pytest.fail("invalid configuration sent"))
+    constructor = client_type(protocol)
+    model = value if field == "model" else "m"
+    kwargs = {} if field == "model" else {field: value}
     # When
     with pytest.raises(APIConfigError, match="^Invalid API configuration") as caught:
-        match field:
-            case "model":
-                client_type(protocol)(model=value)
-            case "base_url":
-                client_type(protocol)(model="m", base_url=value)
-            case "timeout":
-                client_type(protocol)(model="m", timeout=value)
-            case "api_key_provider":
-                client_type(protocol)(model="m", api_key_provider=value)
-            case "retry":
-                client_type(protocol)(model="m", retry=value)
+        constructor(model=model, **kwargs)
     # Then
     assert caught.value.diagnostic is not None
     assert caught.value.diagnostic.code == code
@@ -237,12 +232,14 @@ def test_single_log_when_preflight_or_transport_fails(
             raise TypeError(CANARY)
 
         monkeypatch.setattr(json, "dumps", fail)
-    # When
-    with pytest.raises(APIError, match="^API request failed") as caught:
-        if failure == "questions":
-            assert isinstance(client, api.DecisionsClient)
+    if failure == "questions":
+        assert isinstance(client, api.DecisionsClient)
+        # When
+        with pytest.raises(APIError, match="^API request failed") as caught:
             client.ask(CANARY, [])
-        else:
+    else:
+        # When
+        with pytest.raises(APIError, match="^API request failed") as caught:
             ask(client)
     # Then
     assert caught.value.diagnostic is not None
@@ -271,7 +268,8 @@ def test_debug_only_when_retry_recovers(protocol, mapping, mock_http, caplog) ->
     # When
     ask(client)
     # Then
-    assert len(requests) == 2 and requests[0].content == requests[1].content
+    assert len(requests) == 2
+    assert requests[0].content == requests[1].content
     assert [record.levelno for record in caplog.records] == [logging.DEBUG]
     assert (
         caplog.records[0]
@@ -321,9 +319,11 @@ def test_target_and_log_level_when_fresh_mock_transport_retries(protocol, level,
 
 
 def test_safe_target_when_constructor_rejects_url_credentials(protocol, caplog):
-    # Given / When
+    # Given
+    constructor = client_type(protocol)
+    # When
     with pytest.raises(APIConfigError) as caught:
-        client_type(protocol)(
+        constructor(
             model="m", base_url="https://USER-CANARY:PASS-CANARY@assessment.test:8443/root?QUERY-CANARY#FRAGMENT-CANARY"
         )
     # Then
@@ -378,7 +378,9 @@ def test_terminal_traceback_when_all_mocked_http_retries_fail(monkeypatch, caplo
     assert (diagnostic.status_code, diagnostic.attempts, diagnostic.termination) == (503, 4, "attempt_limit")
     assert len(requests) == 4
     assert formatted.splitlines()[-1].endswith(str(caught.value))
-    assert "status_code=503" in formatted and "attempts=4" in formatted and "termination=attempt_limit" in formatted
+    assert "status_code=503" in formatted
+    assert "attempts=4" in formatted
+    assert "termination=attempt_limit" in formatted
     assert CANARY not in formatted
     assert_terminal(caplog, caught.value)
     assert len([record for record in caplog.records if record.levelno == logging.ERROR]) == 1

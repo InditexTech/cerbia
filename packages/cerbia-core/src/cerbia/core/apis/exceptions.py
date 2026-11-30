@@ -39,11 +39,11 @@ class APIError(CerbIAError):
     """
 
     def __init__(self, *, diagnostic: APIDiagnostic | None = None) -> None:
+        self.diagnostic = APIDiagnostic.model_validate(diagnostic) if diagnostic is not None else None
         message = "API request failed"
-        if diagnostic is not None:
-            message += f" — {format_diagnostic(diagnostic)}"
+        if self.diagnostic is not None:
+            message += f" — {format_diagnostic(self.diagnostic)}"
         super().__init__(message)
-        self.diagnostic = diagnostic
 
 
 class APIConfigError(CerbIAConfigError):
@@ -57,11 +57,11 @@ class APIConfigError(CerbIAConfigError):
     """
 
     def __init__(self, *, diagnostic: APIDiagnostic | None = None) -> None:
+        self.diagnostic = APIDiagnostic.model_validate(diagnostic) if diagnostic is not None else None
         message = "Invalid API configuration"
-        if diagnostic is not None:
-            message += f" — {format_diagnostic(diagnostic)}"
+        if self.diagnostic is not None:
+            message += f" — {format_diagnostic(self.diagnostic)}"
         super().__init__(message)
-        self.diagnostic = diagnostic
 
 
 def log_api_failure(logger: logging.Logger, error: APIError | APIConfigError) -> None:

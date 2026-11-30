@@ -1,6 +1,7 @@
 import json
 import logging
 from collections.abc import Mapping
+from typing import Final
 
 from pydantic import JsonValue, TypeAdapter
 
@@ -13,6 +14,8 @@ from ..exceptions import APIConfigError, APIError, ResponseValidationError, log_
 from ._questions import SystemOneQuestion
 from ._responses import SystemOneResponse
 from ._validation import validate_systemone
+
+_ENDPOINT: Final[str] = "/v1/systemone"
 
 
 class SystemOneClient:
@@ -42,21 +45,20 @@ class SystemOneClient:
     ) -> None:
         try:
             if not isinstance(model, str) or len(model) == 0:
+                safe_base = sanitize_target_url(base_url)
                 raise APIConfigError(
                     diagnostic=APIDiagnostic(
                         category="configuration",
                         code="invalid_model",
-                        endpoint="/v1/systemone",
-                        target_url=(safe_base.rstrip("/") + "/v1/systemone")
-                        if (safe_base := sanitize_target_url(base_url)) is not None
-                        else None,
+                        endpoint=_ENDPOINT,
+                        target_url=(safe_base.rstrip("/") + _ENDPOINT) if safe_base is not None else None,
                         attempts=0,
                     )
                 ) from None
             self._model = model
             self._http = HTTPClient(
                 base_url=base_url,
-                endpoint_path="/v1/systemone",
+                endpoint_path=_ENDPOINT,
                 timeout=timeout,
                 api_key_provider=api_key_provider,
                 retry=retry,
@@ -110,7 +112,7 @@ class SystemOneClient:
         diagnostic = APIDiagnostic(
             category="input",
             code="invalid_input",
-            endpoint="/v1/systemone",
+            endpoint=_ENDPOINT,
             target_url=self._http._target_url,
             attempts=0,
         )

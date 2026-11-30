@@ -1,6 +1,7 @@
 import json
 import logging
 from collections.abc import Mapping, Sequence
+from typing import Final
 
 from pydantic import JsonValue, TypeAdapter
 
@@ -13,6 +14,8 @@ from ..exceptions import APIConfigError, APIError, ResponseValidationError, log_
 from ._questions import DecisionQuestion
 from ._responses import DecisionsResponse
 from ._validation import validate_decisions
+
+_ENDPOINT: Final[str] = "/v1/decisions"
 
 
 class DecisionsClient:
@@ -47,21 +50,20 @@ class DecisionsClient:
     ) -> None:
         try:
             if not isinstance(model, str) or len(model) == 0:
+                safe_base = sanitize_target_url(base_url)
                 raise APIConfigError(
                     diagnostic=APIDiagnostic(
                         category="configuration",
                         code="invalid_model",
-                        endpoint="/v1/decisions",
-                        target_url=(safe_base.rstrip("/") + "/v1/decisions")
-                        if (safe_base := sanitize_target_url(base_url)) is not None
-                        else None,
+                        endpoint=_ENDPOINT,
+                        target_url=(safe_base.rstrip("/") + _ENDPOINT) if safe_base is not None else None,
                         attempts=0,
                     )
                 ) from None
             self._model = model
             self._http = HTTPClient(
                 base_url=base_url,
-                endpoint_path="/v1/decisions",
+                endpoint_path=_ENDPOINT,
                 timeout=timeout,
                 api_key_provider=api_key_provider,
                 retry=retry,
@@ -114,7 +116,7 @@ class DecisionsClient:
         diagnostic = APIDiagnostic(
             category="input",
             code="invalid_input",
-            endpoint="/v1/decisions",
+            endpoint=_ENDPOINT,
             target_url=self._http._target_url,
             attempts=0,
         )

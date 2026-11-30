@@ -616,7 +616,8 @@ score_aggregator:
 
     if exit_code == 2:
         assert "scan failed: API request failed" in result.stderr
-        assert "category=http" in result.stderr and "code=http_status" in result.stderr
+        assert "category=http" in result.stderr
+        assert "code=http_status" in result.stderr
         assert not output_path.exists()
     else:
         payload = json.loads(output_path.read_text(encoding="utf-8"))
