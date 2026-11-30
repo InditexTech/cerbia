@@ -1,9 +1,11 @@
+import logging
 from collections.abc import Callable
 
 import httpx2
 import pytest
 import yaml
-from cerbia.core.config import SimpleGateConfig
+from cerbia.core.apis import APIConfigError
+from cerbia.core.config import ScannerConfig, SimpleGateConfig
 from cerbia.core.factories import ScannerFactory
 from cerbia.core.models.scans import ScanOutcome
 from cerbia.core.runner import Runner
@@ -97,3 +99,68 @@ score_aggregator:
         for request in requests
     )
     assert all(request.headers["Content-Type"] == "application/json" for request in requests)
+
+
+@pytest.mark.parametrize("protocol", ["decisions", "systemone"])
+@pytest.mark.parametrize("invalid", [False, True])
+def test_retry_when_nested_yaml_builds_real_scanner(protocol, invalid, mock_http, application_outcome, caplog) -> None:
+    # Given: nested config is passed unchanged through the existing factory.
+    caplog.set_level(logging.DEBUG, logger="cerbia.core.apis._http")
+    questions = "[{type: predicate, name: q, instructions: Assess}]" if protocol == "decisions" else "{q: {type: noul}}"
+    scanner_name = "DecisionsScanner" if protocol == "decisions" else "SystemOneScanner"
+    retry = (
+        "unknown: PRIVATE-CANARY" if invalid else "max_retries: 1\n      status_codes: [50x]\n      initial_delay: 0"
+    )
+    config = ScannerConfig.model_validate(
+        yaml.safe_load(f"""
+scanner: cerbia.core.scanners.{protocol}.{scanner_name}
+init_args:
+  model: m
+  base_url: https://assessment.test
+  questions: {questions}
+  evaluator: application_policy.evaluate_answers
+  retry:
+      {retry}
+""")
+    )
+    requests = []
+    usage: dict[str, JsonValue] = {"input_tokens": 1, "output_tokens": 0}
+    if protocol == "decisions":
+        usage.update(
+            total_tokens=1,
+            input_tokens_details={"cached_tokens": 0, "cache_write_tokens": 0},
+            output_tokens_details={"reasoning_tokens": 0},
+        )
+
+    def handle(request):
+        requests.append(request)
+        assert not invalid
+        return (
+            httpx2.Response(503)
+            if len(requests) == 1
+            else httpx2.Response(
+                200,
+                json={
+                    "model": "m",
+                    "usage": usage,
+                    "answers": [{"type": "predicate", "name": "q", "probability": 0.8}]
+                    if protocol == "decisions"
+                    else {"q": {"type": "noul", "noul": 0.8}},
+                },
+            )
+        )
+
+    mock_http(handle)
+    # When / Then
+    if invalid:
+        with pytest.raises(APIConfigError) as caught:
+            ScannerFactory.build(config)
+        assert caught.value.diagnostic is not None
+        assert caught.value.diagnostic.code == "invalid_retry_config"
+        assert not requests
+        assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
+        assert "PRIVATE-CANARY" not in caplog.text
+    else:
+        assert ScannerFactory.build(config).scan("canary") is application_outcome
+        assert len(requests) == 2
+        assert [r.levelno for r in caplog.records] == [logging.DEBUG]
