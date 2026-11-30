@@ -13,6 +13,7 @@ def test_simple_verdict_preserves_explicit_null_stage_wire_contract() -> None:
         '{"is_safe":true,"score":0.0,"rationale":"All scanners passed",'
         '"findings":[],"skipped_scanners":[],"stages":null}'
     )
+    assert "diagnostics" not in GateVerdict.model_fields
 
 
 def test_gate_verdict_invokes_stage_ownership_validator() -> None:

@@ -1,4 +1,5 @@
 import pytest
+from cerbia.core.apis.exceptions import ResponseValidationError
 from cerbia.core.apis.systemone import NoulQuestion, SystemOneChoiceQuestion, SystemOneResponse, SystemOneScoreQuestion
 from cerbia.core.apis.systemone._validation import validate_systemone
 from pydantic import JsonValue
@@ -6,8 +7,21 @@ from pydantic import JsonValue
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize("case", ["valid", "ids", "domain", "choice", "sum", "score", "legend"])
-def test_systemone_validator_correlates_ids_domains_distribution_and_legend(case: str) -> None:
+@pytest.mark.parametrize(
+    "case,reason",
+    [
+        ("valid", None),
+        ("ids", "Answer IDs do not match"),
+        ("domain", "Choice domain mismatch"),
+        ("choice", "Inconsistent choice"),
+        ("sum", "Invalid probability distribution"),
+        ("score", "Inconsistent score"),
+        ("legend", "Score domain or legend mismatch"),
+        ("score_domain", "Score domain or legend mismatch"),
+        ("type", "Answer type mismatch"),
+    ],
+)
+def test_systemone_validator_correlates_ids_domains_distribution_and_legend(case: str, reason: str | None) -> None:
     questions = {
         "p": NoulQuestion(),
         "c": SystemOneChoiceQuestion(criteria={"a": None, "b": None}),
@@ -42,6 +56,10 @@ def test_systemone_validator_correlates_ids_domains_distribution_and_legend(case
         score["score"] = 0.5
     elif case == "legend":
         score["legend"] = {"0": "Low", "1": "Wrong"}
+    elif case == "score_domain":
+        score["probabilities"] = {"0": 0.2, "2": 0.8}
+    elif case == "type":
+        answers["p"] = choice
     response = SystemOneResponse.model_validate(
         {"model": "m", "answers": answers, "usage": {"input_tokens": 1, "output_tokens": 0}}
     )
@@ -49,5 +67,8 @@ def test_systemone_validator_correlates_ids_domains_distribution_and_legend(case
     if case == "valid":
         validate_systemone(questions, response)
     else:
-        with pytest.raises(ValueError):
+        with pytest.raises(ResponseValidationError) as caught:
             validate_systemone(questions, response)
+        assert caught.value.reason == reason
+        assert str(caught.value) == reason
+        assert caught.value.code == "inconsistent_response"

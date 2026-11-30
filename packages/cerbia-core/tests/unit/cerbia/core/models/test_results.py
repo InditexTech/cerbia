@@ -81,6 +81,7 @@ def test_legacy_serialization_when_optional_cascade_fields_are_null() -> None:
     result = EntryResult.model_validate(payload)
     # Then
     assert result.model_dump_json() == expected
+    assert "diagnostics" not in EntryResult.model_fields
     assert ScanResult(entry_results=[result]).model_dump_json() == (
         '{"entry_results":[' + expected + '],"is_safe":true,"total_findings":0,"unsafe_entries":0}'
     )
