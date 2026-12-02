@@ -5,6 +5,7 @@ import pytest
 from cerbia.core.apis.decisions import DecisionsResponse
 from cerbia.core.apis.decisions._questions import ChoiceQuestion, PredicateQuestion, ScoreQuestion
 from cerbia.core.apis.decisions._validation import validate_decisions
+from cerbia.core.apis.exceptions import ResponseValidationError
 from pydantic import JsonValue
 
 pytestmark = pytest.mark.unit
@@ -72,21 +73,21 @@ def test_validator_preserves_out_of_order_answers_and_boolean_string_choice_iden
 
 
 @pytest.mark.parametrize(
-    "case",
+    ("case", "reason"),
     [
-        "missing",
-        "duplicate_id",
-        "type",
-        "refusal",
-        "choice_domain",
-        "nonmax_choice",
-        "sum",
-        "score",
-        "score_domain",
-        "rubric",
+        ("missing", "Answer IDs do not match"),
+        ("duplicate_id", "Duplicate answer IDs"),
+        ("type", "Answer type mismatch"),
+        ("refusal", "Assessment refused"),
+        ("choice_domain", "Choice domain mismatch"),
+        ("nonmax_choice", "Inconsistent choice"),
+        ("sum", "Invalid probability distribution"),
+        ("score", "Inconsistent score"),
+        ("score_domain", "Score domain mismatch"),
+        ("rubric", "Score rubric mismatch"),
     ],
 )
-def test_protocol_validator_rejects_inconsistent_answers(case: str) -> None:
+def test_protocol_validator_rejects_inconsistent_answers(case: str, reason: str) -> None:
     raw = deepcopy(payload())
     answers = raw["answers"]
     choice_probabilities = answers[1]["probabilities"]
@@ -100,7 +101,13 @@ def test_protocol_validator_rejects_inconsistent_answers(case: str) -> None:
     elif case == "duplicate_id":
         answers.append(deepcopy(answers[0]))
     elif case == "type":
-        answers[0] = {"type": "refusal", "name": "p"}
+        answers[0] = {
+            "type": "choice",
+            "name": "p",
+            "choice": True,
+            "confidence": 0.1,
+            "probabilities": [{"value": True, "probability": 1.0}],
+        }
     elif case == "refusal":
         answers[0] = {"type": "refusal", "name": None}
     elif case == "choice_domain":
@@ -118,8 +125,11 @@ def test_protocol_validator_rejects_inconsistent_answers(case: str) -> None:
 
     configured_questions = questions()
     response = DecisionsResponse.model_validate(raw)
-    with pytest.raises(ValueError):
+    with pytest.raises(ResponseValidationError) as caught:
         validate_decisions(configured_questions, response)
+    assert caught.value.reason == reason
+    assert str(caught.value) == reason
+    assert caught.value.code == ("assessment_refused" if case == "refusal" else "inconsistent_response")
 
 
 @pytest.mark.parametrize("answer_index", [1, 2], ids=["duplicate_choice_value", "duplicate_score_index"])
@@ -133,5 +143,7 @@ def test_validator_rejects_duplicate_probability_keys_before_dictionary_collapse
     configured_questions = questions()
 
     # When / Then: our uniqueness guard rejects the successfully parsed response.
-    with pytest.raises(ValueError, match="^Duplicate entries$"):
+    with pytest.raises(ResponseValidationError) as caught:
         validate_decisions(configured_questions, response)
+    assert caught.value.code == "inconsistent_response"
+    assert caught.value.reason == ("Duplicate choice values" if answer_index == 1 else "Duplicate score values")

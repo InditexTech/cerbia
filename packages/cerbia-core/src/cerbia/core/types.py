@@ -1,6 +1,25 @@
 from enum import StrEnum, auto
+from typing import Annotated
 
-__all__ = ["Action", "ContentType", "ScannerErrorPolicy", "Severity"]
+from pydantic import Field
+
+__all__ = ["Action", "ContentType", "GateType", "ScannerErrorPolicy", "Severity", "Threshold"]
+
+type Threshold = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
+
+
+class GateType(StrEnum):
+    """Discriminator tags for root configurations.
+
+    Attributes:
+        SIMPLE (GateType): A single gate with ordered scanners.
+        CASCADE (GateType): Ordered stages with score-based routing.
+        GRAPH (GateType): Acyclic nodes with condition-based routing.
+    """
+
+    SIMPLE = "simple"
+    CASCADE = "cascade"
+    GRAPH = "graph"
 
 
 class Severity(StrEnum):

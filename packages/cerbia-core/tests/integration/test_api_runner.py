@@ -1,17 +1,22 @@
 import json
+import logging
 import traceback
 from collections.abc import Callable
 from types import ModuleType
 
 import httpx2
 import pytest
+import yaml
+from cerbia.core.apis import APIError
 from cerbia.core.apis.decisions import DecisionsResponse
 from cerbia.core.apis.systemone import SystemOneResponse
-from cerbia.core.config import SimpleGateConfig
+from cerbia.core.config import SimpleGateConfig, parse_config
 from cerbia.core.exceptions import CerbIAError
 from cerbia.core.models.scans import ScanOutcome
 from cerbia.core.runner import Runner
 from cerbia.core.types import ScannerErrorPolicy
+
+from .protocol_support import case, usage
 
 type MockHTTP = Callable[[Callable[[httpx2.Request], httpx2.Response]], None]
 pytestmark = pytest.mark.integration
@@ -131,3 +136,92 @@ def test_gate_error_policy_when_application_evaluator_raises(
         assert gate_records[0].exc_info is None
         assert "application-private-content" not in repr(gate_records[0].__dict__)
     assert "application-private-content" not in caplog.text
+
+
+@pytest.mark.parametrize("protocol", ["decisions", "systemone"])
+@pytest.mark.parametrize("policy", ["block", "skip", "fail"])
+@pytest.mark.parametrize("status", [503, 200])
+def test_log_only_failure_when_actual_yaml_runner_handles_http(
+    protocol,
+    policy,
+    status,
+    mock_http,
+    caplog,
+    application_outcome,
+) -> None:
+    # Given: real YAML config, scanner, client and wire transport boundary.
+    question, answer = case(protocol, "choice")
+    name = "DecisionsScanner" if protocol == "decisions" else "SystemOneScanner"
+    questions = yaml.safe_dump(
+        [question] if protocol == "decisions" else {"q": question}, default_flow_style=True
+    ).strip()
+    document = yaml.safe_load(
+        f"""
+name: diagnostic-runner
+threshold: 0.9
+on_scanner_error: {policy}
+loaders:
+  - loader: cerbia.core.loaders.TextLoader
+    init_args: {{texts: [PRIVATE-ENTRY]}}
+scanners:
+  - scanner: cerbia.core.scanners.{name}
+    init_args:
+      model: m
+      base_url: https://assessment.test
+      evaluator: application_policy.evaluate_answers
+      questions: QUESTIONS
+score_aggregator:
+  score_aggregator: cerbia.core.score_aggregators.MaxScoreAggregator
+""".replace("QUESTIONS", questions)
+    )
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx2.Response(
+            status,
+            json={
+                "model": "m",
+                "usage": usage(protocol),
+                "answers": [answer] if protocol == "decisions" else {"q": answer},
+            },
+        )
+
+    mock_http(handle)
+    runner = Runner(parse_config(document))
+    # When / Then
+    if policy == "fail" and status == 503:
+        with pytest.raises(APIError) as caught:
+            runner.scan()
+        assert caught.value.diagnostic is not None
+        assert caught.value.diagnostic.status_code == 503
+    else:
+        result = runner.scan()
+        entry = result.entry_results[0]
+        assert result.is_safe is (status == 200 or policy == "skip")
+        assert result.total_findings == (1 if status == 200 else 0)
+        assert entry.aggregated_score == (application_outcome.risk_score * 0.75 if status == 200 else 0.0)
+        wire = json.loads(result.model_dump_json())["entry_results"][0]
+        assert set(wire) == {
+            "entry",
+            "is_safe",
+            "aggregated_score",
+            "rationale",
+            "findings",
+            "skipped_scanners",
+            "stages",
+        }
+        assert "diagnostics" not in type(entry).model_fields
+        if status == 503:
+            assert entry.findings == []
+    terminal = [
+        record
+        for record in caplog.records
+        if record.name.startswith("cerbia.core.apis.") and record.levelno == logging.ERROR
+    ]
+    assert len(terminal) == (1 if status == 503 else 0)
+    assert all(record.levelno == logging.ERROR and record.exc_info is None for record in terminal)
+    if status == 503:
+        assert f"endpoint=/v1/{protocol} status_code=503 attempts=1" in terminal[0].getMessage()
+    assert "PRIVATE-ENTRY" not in caplog.text
+    assert len(requests) == 1

@@ -84,6 +84,18 @@ def agent_middleware(guardrail_gates: GuardrailGates) -> CerbiaAgentMiddleware:
     )
 
 
+def test_execute_tool_when_callback_is_removed_rejects_unguarded_execution(
+    callback_handler: CerbiaCallbackHandler,
+) -> None:
+    """Reject tool execution if the configured callback is removed."""
+    # Given
+    agent = StoreRolloutAgent(callback_handler=callback_handler)
+    agent.callback = None
+    # When / Then
+    with pytest.raises(ValueError, match="Either middleware or callback_handler must be provided"):
+        agent.execute_tool("query_store_catalog", "PARIS-OPERA")
+
+
 def test_safe_prompt_passes_all_boundaries(
     agent_middleware: CerbiaAgentMiddleware,
     callback_handler: CerbiaCallbackHandler,

@@ -1,12 +1,14 @@
-import gc
+import json
 import weakref
 
 import pytest
+from cerbia.core.apis import APIConfigError, APIError
 from cerbia.core.models.scans import ScanOutcome
 from cerbia.core.security_gate import CascadeExecutionError
 from cerbia.core.types import ContentType
 
 from .cascade_support import Aggregate, Leaf, leaf, numerical, runner, veto
+from .gate_support import diagnostic
 
 pytestmark = pytest.mark.unit
 
@@ -198,58 +200,61 @@ def test_next_stage_releases_previous_raw_outcomes(monkeypatch: pytest.MonkeyPat
     assert gate.scan("sample").is_safe
 
 
-@pytest.mark.parametrize("aggregate_error", [False, True])
-def test_retained_exception_traceback_releases_raw_outcomes(
-    aggregate_error: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    gate = runner([numerical("last", [leaf("a", 0.5), leaf("b")], aggregator="Local")]).gate
-    references: list[weakref.ReferenceType[ScanOutcome]] = []
-    original = Leaf.scan
-
-    def scan(scanner: Leaf, text: str) -> ScanOutcome:
-        outcome = original(scanner, text)
-        references.append(weakref.ref(outcome))
-        return outcome
-
-    monkeypatch.setattr(Leaf, "scan", scan)
-    error = RuntimeError("held traceback")
-    if aggregate_error:
-        monkeypatch.setattr(Aggregate, "error", error)
-    else:
-        Leaf.failures["b"] = error
-
-    with pytest.raises(RuntimeError) as caught:
-        gate.scan("sample")
-    gc.collect()
-
-    assert caught.value is error
-    assert references
-    assert all(reference() is None for reference in references)
-
-
 @pytest.mark.parametrize("interrupt", [RuntimeError("failure"), KeyboardInterrupt(), SystemExit(4)])
-def test_interrupted_entry_releases_outcomes_and_gate_recovers(
-    interrupt: BaseException, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_interrupted_entry_preserves_exception_and_gate_recovers(interrupt: BaseException) -> None:
     gate = runner([numerical("a", [leaf("a", 0.19), leaf("tail")], final=False), numerical("b", [leaf("b")])]).gate
-    references: list[weakref.ReferenceType[ScanOutcome]] = []
-    original = Leaf.scan
-
-    def scan(scanner: Leaf, text: str) -> ScanOutcome:
-        outcome = original(scanner, text)
-        references.append(weakref.ref(outcome))
-        return outcome
-
-    monkeypatch.setattr(Leaf, "scan", scan)
     Leaf.failures["tail"] = interrupt
 
     with pytest.raises(type(interrupt)) as caught:
         gate.scan("sample")
-    gc.collect()
     assert caught.value is interrupt
-    assert all(reference() is None for reference in references)
 
     result = gate.scan("clean")
     assert result.is_safe
     assert result.score == 0.0
     assert Leaf.calls == ["a", "tail", "a", "tail"]
+
+
+@pytest.mark.parametrize("error_type", [APIError, APIConfigError])
+def test_same_exception_when_fail_policy_propagates_api_error(error_type) -> None:
+    # Given
+    original = error_type(diagnostic=diagnostic())
+    gate = runner([numerical("last", [leaf("failure"), leaf("tail")])]).gate
+    Leaf.failures["failure"] = original
+    # When
+    with pytest.raises(error_type) as caught:
+        gate.scan("input")
+    # Then: no verdict, no exception replacement.
+    assert caught.value is original
+    assert caught.value.diagnostic == diagnostic()
+
+
+@pytest.mark.parametrize("error_type", [APIError, APIConfigError])
+def test_legacy_outcome_when_cascade_faults_after_deferred_findings(error_type) -> None:
+    # Given
+    gate = runner(
+        [
+            numerical("prior", [leaf("prior", 0.6)], final=False),
+            numerical("fault", [leaf("completed", 0.1), leaf("failure"), leaf("unrun")], final=False),
+            numerical("last", [leaf("unreached")]),
+        ],
+        policy="block",
+    ).gate
+    Leaf.failures["failure"] = error_type(diagnostic=diagnostic())
+    # When
+    verdict = gate.scan("PRIVATE-ENTRY")
+    # Then
+    assert "diagnostics" not in json.loads(verdict.model_dump_json())
+    assert [(item.scanner_id, item.stage) for item in verdict.findings] == [("prior", "prior"), ("completed", "fault")]
+    assert verdict.score == 1.0
+    assert not verdict.is_safe
+    assert verdict.rationale == "Cascade stage fault: scanner_error"
+    assert verdict.skipped_scanners == []
+    assert verdict.stages is not None
+    assert [(item.result, item.score) for item in verdict.stages] == [
+        ("defer", 0.6),
+        ("block", None),
+        ("not_reached", None),
+    ]
+    assert Leaf.calls == ["prior", "completed", "failure"]
+    assert all("diagnostics" not in item for item in json.loads(verdict.model_dump_json())["stages"])

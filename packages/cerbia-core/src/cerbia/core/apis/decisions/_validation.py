@@ -2,6 +2,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from math import isclose
 
 from .._base import unique
+from .._diagnostics import ValidationReason
+from ..exceptions import ResponseValidationError
 from ._questions import (
     ChoiceQuestion,
     ChoiceValue,
@@ -28,7 +30,7 @@ def distribution(values: Iterable[float]) -> None:
         ValueError: If the sum differs from one by more than 1e-4.
     """
     if not isclose(sum(values), 1.0, rel_tol=0, abs_tol=1e-4):
-        raise ValueError("Invalid probability distribution")
+        raise ResponseValidationError(reason="Invalid probability distribution")
 
 
 def validate_choice[T: ChoiceValue](probabilities: Mapping[T, float], choice: T) -> None:
@@ -44,7 +46,7 @@ def validate_choice[T: ChoiceValue](probabilities: Mapping[T, float], choice: T)
     distribution(probabilities.values())
 
     if choice not in probabilities or probabilities[choice] < max(probabilities.values()):
-        raise ValueError("Inconsistent choice")
+        raise ResponseValidationError(reason="Inconsistent choice")
 
 
 def validate_score(probabilities: Mapping[int, float], score: float) -> None:
@@ -63,7 +65,7 @@ def validate_score(probabilities: Mapping[int, float], score: float) -> None:
     expected = sum(level * probability for level, probability in probabilities.items())
 
     if not 0 <= score <= len(probabilities) - 1 or not isclose(score, expected, rel_tol=0, abs_tol=1e-4):
-        raise ValueError("Inconsistent score")
+        raise ResponseValidationError(reason="Inconsistent score")
 
 
 def validate_decisions(questions: Sequence[DecisionQuestion], response: DecisionsResponse) -> None:
@@ -77,11 +79,14 @@ def validate_decisions(questions: Sequence[DecisionQuestion], response: Decision
         ValueError: If answer names are duplicated or do not match, answer types or domains differ, distributions
             or selected values are inconsistent, rubric labels differ, or an assessment is refused.
     """
-    unique(answer.name for answer in response.answers if answer.name is not None)
+    if any(isinstance(answer, RefusalAnswer) for answer in response.answers):
+        raise ResponseValidationError("assessment_refused", reason="Assessment refused")
+
+    _unique_response((answer.name for answer in response.answers if answer.name is not None), "Duplicate answer IDs")
     answers = {answer.name: answer for answer in response.answers}
 
     if set(answers) != {question.name for question in questions}:
-        raise ValueError("Answer IDs do not match")
+        raise ResponseValidationError(reason="Answer IDs do not match")
 
     for question in questions:
         answer = answers[question.name]
@@ -90,29 +95,40 @@ def validate_decisions(questions: Sequence[DecisionQuestion], response: Decision
                 continue
 
             case ChoiceQuestion(), ChoiceAnswer():
-                unique(entry.value for entry in answer.probabilities)
+                _unique_response((entry.value for entry in answer.probabilities), "Duplicate choice values")
                 probabilities = {entry.value: entry.probability for entry in answer.probabilities}
 
                 if probabilities.keys() != {option.value for option in question.choices}:
-                    raise ValueError("Choice domain mismatch")
+                    raise ResponseValidationError(reason="Choice domain mismatch")
 
                 validate_choice(probabilities, answer.choice)
 
             case ScoreQuestion(), ScoreAnswer():
-                unique(entry.value for entry in answer.probabilities)
-                scores = {entry.value: entry.probability for entry in answer.probabilities}
-
-                if scores.keys() != set(range(len(question.levels))):
-                    raise ValueError("Score domain mismatch")
-
-                for entry in answer.probabilities:
-                    if entry.label != question.levels[entry.value].label:
-                        raise ValueError("Score rubric mismatch")
-
-                validate_score(scores, answer.score)
+                _validate_score_answer(question, answer)
 
             case _, RefusalAnswer():
-                raise ValueError("Assessment refused")
+                raise ResponseValidationError("assessment_refused", reason="Assessment refused")
 
             case _:
-                raise ValueError("Answer type mismatch")
+                raise ResponseValidationError(reason="Answer type mismatch")
+
+
+def _validate_score_answer(question: ScoreQuestion, answer: ScoreAnswer) -> None:
+    _unique_response((entry.value for entry in answer.probabilities), "Duplicate score values")
+    scores = {entry.value: entry.probability for entry in answer.probabilities}
+
+    if scores.keys() != set(range(len(question.levels))):
+        raise ResponseValidationError(reason="Score domain mismatch")
+
+    for entry in answer.probabilities:
+        if entry.label != question.levels[entry.value].label:
+            raise ResponseValidationError(reason="Score rubric mismatch")
+
+    validate_score(scores, answer.score)
+
+
+def _unique_response(values: Iterable[str | bool | int], reason: ValidationReason) -> None:
+    try:
+        unique(values)
+    except ValueError:
+        raise ResponseValidationError(reason=reason) from None

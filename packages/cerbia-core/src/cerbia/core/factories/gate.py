@@ -1,11 +1,13 @@
 from typing import assert_never
 
-from ..config import CascadeGateConfig, CerbIAConfig, SimpleGateConfig
+from pydantic_core import PydanticCustomError
+
+from ..config import CerbIAConfig
 from ..exceptions import CerbIAConfigError
+from ..models.config import CascadeGateConfig, GraphGateConfig, SimpleGateConfig
+from ..models.graph import validate_graph_topology
 from ..registries.url import UrlRegistry
-from ..security_gate._cascade import CascadeGate
-from ..security_gate._gate import SimpleGate
-from ..security_gate._stages import BuiltStage
+from ..security_gate import BuiltGraphNode, BuiltStage, CascadeGate, GraphGate, SimpleGate
 from ..types import Action
 from .scanner import ScannerFactory
 from .score_aggregator import ScoreAggregatorFactory
@@ -17,18 +19,18 @@ class GateFactory:
     """Construct gates and validated leaf stages without executing scanners."""
 
     @staticmethod
-    def build(config: CerbIAConfig) -> SimpleGate | CascadeGate:
-        """Construct a simple or cascade gate and initialize its components.
+    def build(config: CerbIAConfig) -> SimpleGate | CascadeGate | GraphGate:
+        """Construct the configured gate and initialize its components.
 
         Args:
             config (CerbIAConfig): Validated root configuration.
 
         Returns:
-            SimpleGate | CascadeGate: Constructed gate satisfying the SecurityGate protocol for the configuration type.
+            SimpleGate | CascadeGate | GraphGate: Constructed gate satisfying the SecurityGate protocol.
 
         Raises:
             CerbIAConfigError: If a simple gate has no scanners, cascade scanners violate ID or action requirements,
-                or a cascade stage has no BLOCK scanner.
+                a cascade stage has no BLOCK scanner, or graph metadata/references are invalid.
             FactoryError: If a component cannot be imported or fails its required protocol check.
         """
         match config:
@@ -38,6 +40,13 @@ class GateFactory:
                 return CascadeGate(
                     config.name,
                     GateFactory.build_stages(config),
+                    config.on_scanner_error,
+                )
+            case GraphGateConfig():
+                return GraphGate(
+                    config.name,
+                    config.entry_node,
+                    GateFactory.build_nodes(config),
                     config.on_scanner_error,
                 )
             case unreachable:
@@ -60,7 +69,7 @@ class GateFactory:
         match config:
             case SimpleGateConfig():
                 settings = config
-            case CascadeGateConfig():
+            case CascadeGateConfig() | GraphGateConfig():
                 raise CerbIAConfigError("build_simple requires a simple gate configuration")
             case unreachable:
                 assert_never(unreachable)
@@ -124,3 +133,32 @@ class GateFactory:
             stages.append(BuiltStage(config=stage, scanners=scanners, score_aggregator=aggregator))
 
         return tuple(stages)
+
+    @staticmethod
+    def build_nodes(config: GraphGateConfig) -> tuple[BuiltGraphNode, ...]:
+        """Build graph nodes after configured-topology validation, without executing scanners.
+
+        Args:
+            config: The graph gate configuration containing entry node and graph nodes.
+
+        Returns:
+            tuple[BuiltGraphNode, ...]: Constructed graph nodes in configuration order.
+        """
+        try:
+            validate_graph_topology(config.entry_node, config.nodes)
+        except PydanticCustomError as exc:
+            raise CerbIAConfigError(str(exc)) from exc
+
+        registry = UrlRegistry()
+        nodes = tuple(
+            BuiltGraphNode(
+                id=node.id,
+                scanners=tuple(ScannerFactory.build(scanner, url_registry=registry) for scanner in node.scanners),
+                score_aggregator=ScoreAggregatorFactory.build(node.score_aggregator),
+                threshold=node.threshold,
+                routes=node.routes,
+            )
+            for node in config.nodes
+        )
+
+        return nodes

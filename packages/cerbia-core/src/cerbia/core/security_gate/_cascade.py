@@ -1,7 +1,7 @@
 from typing import Literal, assert_never
 
+from ..models.results import StageResult
 from ..models.scans import Finding
-from ..models.stages import StageResult
 from ..scanners import Scanner
 from ..types import ContentType, ScannerErrorPolicy
 from ._errors import CascadeExecutionError

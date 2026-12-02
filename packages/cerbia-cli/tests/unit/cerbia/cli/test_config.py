@@ -4,7 +4,7 @@ import pytest
 import typer
 import yaml
 from cerbia.cli.config import load_config_from_yaml
-from cerbia.core.config import CascadeGateConfig
+from cerbia.core.config import CascadeGateConfig, GraphGateConfig
 from cerbia.core.exceptions import CerbIAConfigError
 from pydantic import JsonValue
 from rich.console import Console
@@ -123,6 +123,38 @@ def test_cascade_threshold_override_when_boolean_rejects_before_import(tmp_path:
         load_config_from_yaml(path, console, threshold=True)
 
     assert caught.value.exit_code == 2
+
+
+def test_graph_threshold_override_when_loaded_inherits_and_preserves_explicit_node_threshold(
+    tmp_path: Path,
+) -> None:
+    # Given
+    path = tmp_path / "graph.yaml"
+    path.write_text(
+        """name: graph
+type: graph
+entry_node: first
+threshold: 0.9
+nodes:
+  - id: first
+    threshold: 0.0
+    scanners: [{scanner: not_installed.Scanner}]
+    score_aggregator: {score_aggregator: not_installed.Maximum}
+    routes: [{goto: second}]
+  - id: second
+    scanners: [{scanner: not_installed.Scanner}]
+    score_aggregator: {score_aggregator: not_installed.Maximum}
+""",
+        encoding="utf-8",
+    )
+
+    # When
+    parsed = load_config_from_yaml(path, Console(), threshold=0.2)
+
+    # Then
+    assert isinstance(parsed, GraphGateConfig)
+    assert parsed.threshold == 0.2
+    assert [node.threshold for node in parsed.nodes] == [0.0, 0.2]
 
 
 def test_load_config_from_yaml_exits_with_actionable_error_when_path_is_directory(tmp_path: Path) -> None:

@@ -1,15 +1,14 @@
+import subprocess
+import sys
 from copy import deepcopy
+from importlib import import_module
 from types import MappingProxyType
 
 import pytest
 from cerbia.core.config import (
+    CONFIG_ADAPTER,
     CascadeGateConfig,
-    ComponentConfig,
     GateType,
-    LoaderConfig,
-    PreprocessorConfig,
-    ScannerConfig,
-    ScoreAggregatorConfig,
     SimpleGateConfig,
     parse_config,
 )
@@ -28,19 +27,6 @@ def stage(identifier: str, **settings: JsonValue) -> dict[str, JsonValue]:
         "score_aggregator": AGGREGATOR,
         **settings,
     }
-
-
-@pytest.mark.parametrize(
-    "config,expected",
-    [
-        (LoaderConfig(loader="custom.Loader"), "custom.Loader"),
-        (PreprocessorConfig(preprocessor="custom.Preprocessor"), "custom.Preprocessor"),
-        (ScannerConfig(scanner="custom.Scanner"), "custom.Scanner"),
-        (ScoreAggregatorConfig(score_aggregator="custom.Aggregator"), "custom.Aggregator"),
-    ],
-)
-def test_component_returns_configured_factory_path(config: ComponentConfig, expected: str) -> None:
-    assert config.component == expected
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -211,3 +197,149 @@ def test_component_metadata_is_rejected_at_parser_boundary() -> None:
 def test_simple_rejects_nested_gate_and_cascade_stages() -> None:
     with pytest.raises(ValidationError, match="extra_forbidden"):
         parse_config({"name": "old", "score_aggregator": AGGREGATOR, "gate": {"type": "simple"}, "stages": []})
+
+
+@pytest.mark.parametrize("settings", [{}, {"type": "simple", "threshold": "0.2", "fail_fast": "false"}])
+def test_simple_full_json_when_defaults_or_legacy_coercions_are_used(settings: dict[str, JsonValue]) -> None:
+    # Given
+    raw = {"name": "legacy", "score_aggregator": AGGREGATOR, **settings}
+    expected = {
+        "name": "legacy",
+        "loaders": [],
+        "preprocessors": [],
+        "type": "simple",
+        "on_scanner_error": "block",
+        "fail_fast": not settings,
+        "threshold": 0.2 if settings else 0.0,
+        "scanners": [],
+        "score_aggregator": {"init_args": {}, "score_aggregator": "not_installed.Maximum"},
+    }
+
+    # When
+    result = parse_config(raw)
+
+    # Then
+    assert result.model_dump(mode="json") == expected
+
+
+def test_graph_schema_and_exports_when_public_config_module_is_loaded() -> None:
+    # Given
+    public = import_module("cerbia.core.config")
+    # When
+    schema = CONFIG_ADAPTER.json_schema()
+    # Then
+    assert set(schema["discriminator"]["mapping"]) == {"simple", "cascade", "graph"}
+    for name in [
+        "GraphGateConfig",
+        "GraphNodeConfig",
+        "GraphRouteConfig",
+        "ScoreComparison",
+        "FindingConditionFilter",
+        "LeafCondition",
+        "AllCondition",
+        "AnyCondition",
+        "GraphCondition",
+    ]:
+        assert name in public.__all__
+        assert getattr(public, name) is not None
+
+
+@pytest.mark.parametrize(
+    "name,owner",
+    [
+        ("SimpleGateConfig", "models.config"),
+        ("CascadeGateConfig", "models.config"),
+        ("CascadeStageConfig", "models.config"),
+        ("ComponentConfig", "models.config"),
+        ("LoaderConfig", "models.config"),
+        ("PreprocessorConfig", "models.config"),
+        ("ScannerConfig", "models.config"),
+        ("ScoreAggregatorConfig", "models.config"),
+        ("GateType", "types"),
+        ("Threshold", "types"),
+        ("_GateConfig", "models.config"),
+        ("GraphGateConfig", "models.config"),
+        ("GraphNodeConfig", "models.config"),
+        ("GraphRouteConfig", "models.config"),
+        ("ScoreComparison", "models.graph"),
+        ("FindingConditionFilter", "models.graph"),
+        ("LeafCondition", "models.graph"),
+        ("AllCondition", "models.graph"),
+        ("AnyCondition", "models.graph"),
+        ("GraphCondition", "models.graph"),
+        ("iter_condition_node_references", "models.graph"),
+    ],
+)
+def test_shared_definition_identity_when_imported_from_legacy_path(name: str, owner: str) -> None:
+    # Given
+    legacy = import_module("cerbia.core.config")
+
+    # When
+    definition = getattr(import_module(f"cerbia.core.{owner}"), name)
+
+    # Then
+    assert getattr(legacy, name) is definition
+    assert definition.__module__ == f"cerbia.core.{owner}"
+    if not name.startswith("_") and name != "Threshold":
+        assert name in legacy.__all__
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        "types",
+        "models.config",
+        "config",
+        "models.graph",
+        "models.results",
+        "factories.gate",
+        "security_gate._graph.nodes",
+        "runner",
+        "security_gate._graph.predicates",
+        "security_gate._graph.gate",
+    ],
+)
+def test_config_imports_when_each_dependency_is_imported_first(first: str) -> None:
+    # Given
+    script = (
+        "import importlib, sys; "
+        "importlib.import_module(sys.argv[1]); "
+        "[importlib.import_module('cerbia.core.' + name) "
+        "for name in ('types', 'models.config', 'config', 'models.graph', 'models.results', "
+        "'factories.gate', 'security_gate._graph.nodes', 'runner', "
+        "'security_gate._graph.predicates', 'security_gate._graph.gate')]; "
+        "from cerbia.core.config import CONFIG_ADAPTER; CONFIG_ADAPTER.json_schema()"
+    )
+    # When
+    result = subprocess.run(
+        [sys.executable, "-c", script, f"cerbia.core.{first}"], capture_output=True, text=True, timeout=30
+    )
+    # Then
+    assert result.returncode == 0, result.stderr
+
+
+def test_cascade_full_json_when_root_threshold_is_inherited() -> None:
+    # Given
+    raw = {"name": "legacy", "type": "cascade", "threshold": 0.8, "stages": [stage("last")]}
+    expected = {
+        "name": "legacy",
+        "loaders": [],
+        "preprocessors": [],
+        "type": "cascade",
+        "threshold": 0.8,
+        "on_scanner_error": "fail",
+        "stages": [
+            {
+                "id": "last",
+                "scanners": [{"init_args": {}, "scanner": "not_installed.Scanner"}],
+                "score_aggregator": {"init_args": {}, "score_aggregator": "not_installed.Maximum"},
+                "threshold": 0.8,
+            }
+        ],
+    }
+
+    # When
+    result = parse_config(raw)
+
+    # Then
+    assert result.model_dump(mode="json") == expected

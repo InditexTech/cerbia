@@ -14,6 +14,34 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+
+### Added
+
+- Added configurable graph gates with threshold-first node blocking, ordered
+  `goto` routing, score and raw-risk range predicates, and conditions over
+  earlier node history. Scan results expose visited nodes; graph configuration,
+  CLI validation and scanning, and a runnable example are included (#71).
+- Added opt-in configurable retries for Decisions and SystemOne API clients and
+  scanners, with immutable defaults for transient HTTP statuses and controls for
+  transport failures, backoff, elapsed-time budget, and `Retry-After`. Retries
+  are disabled by default.
+- Added sanitized API failure diagnostics with target, status, attempt count, and
+  fixed validation and transport reasons; retry attempts are logged at `DEBUG`
+  and terminal failures at `ERROR` (#73).
+
+### Fixed
+
+- Upgraded AnyIO to 4.15.0 to resolve test warnings (#71).
+
+## [0.7.1] - 2026-11-19
+
+### Fixed
+
+- Avoided false positives for credential-free MongoDB, PostgreSQL, MySQL, and
+  Redis URLs and supported unresolved configuration references, while continuing
+  to detect literal credentials (#67).
+
 ## [0.7.0] - 2026-11-12
 
 ### Changed
@@ -152,7 +180,11 @@ and this project adheres to
 - Normalized the trailing newline when reading `.tool-versions` inside release
   heredocs (#11).
 
-[Unreleased]: https://github.com/InditexTech/cerbia/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/InditexTech/cerbia/compare/v0.8.0...HEAD
+
+[0.8.0]: https://github.com/InditexTech/cerbia/compare/v0.7.1...v0.8.0
+
+[0.7.1]: https://github.com/InditexTech/cerbia/compare/v0.7.0...v0.7.1
 
 [0.7.0]: https://github.com/InditexTech/cerbia/compare/v0.6.0...v0.7.0
 

@@ -1,12 +1,17 @@
 import math
+from typing import Final, assert_never
 
-from cerbia.core.models.results import EntryResult, ScanResult
-from cerbia.core.models.stages import StageResult
+from cerbia.core.models.results import EntryResult, GraphNodeResult, ScanResult, StageResult
 from rich.console import Console, Group
 from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
+
+_STATUS_SAFE: Final = "✓ SAFE"
+_STATUS_UNSAFE: Final = "✗ UNSAFE"
+_STATUS_STYLE_SAFE: Final = "bold green"
+_STATUS_STYLE_UNSAFE: Final = "bold red"
 
 
 def render_scan_result(results: ScanResult, unsafe_only: bool, output_console: Console) -> None:
@@ -39,7 +44,7 @@ def render_scan_result(results: ScanResult, unsafe_only: bool, output_console: C
 def _build_no_unsafe_panel() -> Panel:
     return Panel(
         Text(""),
-        title=Text("✓ No unsafe entries found", style="bold green"),
+        title=Text("✓ No unsafe entries found", style=_STATUS_STYLE_SAFE),
         border_style="green",
         padding=(0, 1),
     )
@@ -51,9 +56,14 @@ def _build_gate_panel(entry_result: EntryResult, unsafe_only: bool) -> Panel | G
             *(_build_stage_panel(entry_result, stage, unsafe_only) for stage in entry_result.stages),
         )
 
+    if entry_result.nodes is not None:
+        return Group(*(_build_graph_panel(entry_result, visit, unsafe_only) for visit in entry_result.nodes))
+
     is_safe = entry_result.is_safe
     border = "green" if is_safe else "red"
-    status = Text("✓ SAFE", style="bold green") if is_safe else Text("✗ UNSAFE", style="bold red")
+    status = (
+        Text(_STATUS_SAFE, style=_STATUS_STYLE_SAFE) if is_safe else Text(_STATUS_UNSAFE, style=_STATUS_STYLE_UNSAFE)
+    )
 
     table = Table(show_header=True, expand=True, show_edge=False, pad_edge=False)
     table.add_column("Scanner", style="cyan", width=24, overflow="fold")
@@ -93,10 +103,71 @@ def _build_gate_panel(entry_result: EntryResult, unsafe_only: bool) -> Panel | G
     )
 
 
+def _build_graph_panel(entry_result: EntryResult, visit: GraphNodeResult, unsafe_only: bool) -> Panel:
+    border, status = _graph_status(visit)
+    title = Text(visit.id).append(" · ").append(status)
+    if visit.goto is not None:
+        title = title.append(visit.goto)
+
+    table = _build_graph_findings_table(entry_result, visit, unsafe_only)
+    return Panel(
+        table if table.row_count else Text("No findings in this node.", style="dim"),
+        title=title,
+        subtitle=_build_graph_subtitle(entry_result, visit),
+        subtitle_align="left",
+        border_style=border,
+        padding=(0, 1),
+    )
+
+
+def _graph_status(visit: GraphNodeResult) -> tuple[str, Text]:
+    match visit.result:
+        case "goto":
+            return "blue", Text("→ GOTO ", style="bold blue")
+        case "allow":
+            return "green", Text(_STATUS_SAFE, style=_STATUS_STYLE_SAFE)
+        case "block":
+            return "red", Text(_STATUS_UNSAFE, style=_STATUS_STYLE_UNSAFE)
+        case unreachable:
+            assert_never(unreachable)
+
+
+def _build_graph_findings_table(entry_result: EntryResult, visit: GraphNodeResult, unsafe_only: bool) -> Table:
+    table = Table(show_header=True, expand=True, show_edge=False, pad_edge=False)
+    table.add_column("Scanner", style="cyan", width=24, overflow="fold")
+    table.add_column("", justify="center", width=3)
+    table.add_column("Rationale", ratio=5)
+
+    for finding in entry_result.findings:
+        if finding.node != visit.id:
+            continue
+        is_safe_finding = math.isclose(finding.risk_score, 0.0, abs_tol=1e-9)
+        if unsafe_only and is_safe_finding:
+            continue
+        table.add_row(
+            Text(finding.scanner_name),
+            Text("✓" if is_safe_finding else "✗", style="green" if is_safe_finding else "red"),
+            Text(finding.rationale),
+        )
+    return table
+
+
+def _build_graph_subtitle(entry_result: EntryResult, visit: GraphNodeResult) -> Text | None:
+    subtitle = Text(f"score={visit.score:.2f}", style="dim") if visit.score is not None else None
+    if visit.fault is not None:
+        fault_details = (
+            f"fault={visit.fault} · score={visit.score:.2f}"
+            if visit.score is not None
+            else (f"fault={visit.fault} · outer_score={entry_result.aggregated_score:.2f} · synthetic")
+        )
+        subtitle = Text(fault_details, style="dim")
+    return subtitle
+
+
 def _build_stage_panel(entry_result: EntryResult, stage: StageResult, unsafe_only: bool) -> Panel:
     disposition = {
-        "allow": ("✓ SAFE", "green"),
-        "block": ("✗ UNSAFE", "red"),
+        "allow": (_STATUS_SAFE, "green"),
+        "block": (_STATUS_UNSAFE, "red"),
         "defer": ("◇ DEFER", "yellow"),
         "not_reached": ("⊘ NOT REACHED", "dim"),
     }

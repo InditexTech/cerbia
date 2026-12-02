@@ -1,4 +1,4 @@
-from ..config import ScoreAggregatorConfig
+from ..models.config import ScoreAggregatorConfig
 from ..score_aggregators import ScoreAggregator
 from .base import Factory
 

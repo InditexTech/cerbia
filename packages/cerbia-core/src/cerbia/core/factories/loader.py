@@ -1,5 +1,5 @@
-from ..config import LoaderConfig
 from ..loaders.base import Loader
+from ..models.config import LoaderConfig
 from .base import Factory
 
 

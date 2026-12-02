@@ -1,44 +1,17 @@
+import json
 import logging
 
 import pytest
-from cerbia.core.models.scans import MatchSpan, ScanOutcome, SkippedScanner
+from cerbia.core.apis import APIConfigError, APIError
+from cerbia.core.apis._diagnostics import APIDiagnostic
+from cerbia.core.models.scans import MatchSpan, SkippedScanner
 from cerbia.core.score_aggregators import MeanScoreAggregator
 from cerbia.core.security_gate import SimpleGate
 from cerbia.core.types import Action, ContentType, ScannerErrorPolicy, Severity
 
+from .gate_support import diagnostic, scanner
+
 pytestmark = pytest.mark.unit
-
-
-class _ScannerStub:
-    def __init__(
-        self,
-        scanner_id: str,
-        outcome: ScanOutcome,
-        *,
-        severity: Severity = Severity.MEDIUM,
-        action: Action = Action.PASS,
-        content_types: tuple[ContentType, ...] | None = None,
-    ) -> None:
-        self.scanner_id = scanner_id
-        self.scanner_name = scanner_id.replace("-", " ").title()
-        self.outcome = outcome
-        self.severity = severity
-        self.action = action
-        self.content_types = content_types
-        self.calls: list[str] = []
-        self.error: BaseException | None = None
-
-    def scan(self, text: str) -> ScanOutcome:
-        self.calls.append(text)
-        if self.error is not None:
-            raise self.error
-        return self.outcome
-
-
-def scanner(identifier: str, score: float = 0.0, action: Action = Action.BLOCK) -> _ScannerStub:
-    return _ScannerStub(
-        identifier, ScanOutcome(risk_score=score, rationale="Synthetic"), severity=Severity.CRITICAL, action=action
-    )
 
 
 @pytest.mark.parametrize("fail_fast", [True, False])
@@ -189,3 +162,58 @@ def test_weighted_blocking_score_uses_legacy_threshold_equality(threshold: float
     assert verdict.is_safe is safe
     assert verdict.score == 0.6
     aggregator.compute.assert_called_once_with([0.8 * 0.75])
+
+
+@pytest.mark.parametrize("policy", [ScannerErrorPolicy.BLOCK, ScannerErrorPolicy.SKIP])
+@pytest.mark.parametrize("fail_fast", [False, True])
+def test_legacy_outcome_when_simple_handles_ordered_api_failures(policy: ScannerErrorPolicy, fail_fast: bool) -> None:
+    # Given: findings before, between, and after two distinct API failures.
+    first, second = scanner("first-error"), scanner("second-error")
+    first.error = APIError(diagnostic=diagnostic())
+    second.error = APIConfigError(diagnostic=APIDiagnostic(category="configuration", code="invalid_model", attempts=0))
+    gate = SimpleGate(
+        "diagnostics",
+        [scanner("prior", 1e-12), first, scanner("between"), second, scanner("tail")],
+        MeanScoreAggregator(),
+        fail_fast=fail_fast,
+        on_scanner_error=policy,
+    )
+    # When
+    verdict = gate.scan("PRIVATE-ENTRY")
+    # Then: policy, evidence, and score stay unchanged without result diagnostics.
+    stopped = policy == ScannerErrorPolicy.BLOCK and fail_fast
+    expected_ids = ["first-error"] if stopped else ["first-error", "second-error"]
+    assert [finding.scanner_id for finding in verdict.findings] == (
+        ["prior"] if stopped else ["prior", "between", "tail"]
+    )
+    assert verdict.score == 1e-12
+    assert not verdict.is_safe  # Positive prior BLOCK evidence remains unsafe even under SKIP.
+    assert verdict.rationale == (
+        f"Scanner execution failed: {', '.join(name.replace('-', ' ').title() for name in expected_ids)}"
+        if policy == ScannerErrorPolicy.BLOCK
+        else "Prior: Synthetic"
+    )
+    assert [item.scanner_id for item in verdict.skipped_scanners] == (
+        expected_ids if policy == ScannerErrorPolicy.SKIP else []
+    )
+    assert all(item.reason == "scanner execution failed" for item in verdict.skipped_scanners)
+    wire = json.loads(verdict.model_dump_json())
+    assert "diagnostics" not in wire
+    assert all("diagnostics" not in item for item in wire["findings"] + wire["skipped_scanners"])
+
+
+@pytest.mark.parametrize("error_type", [APIError, APIConfigError])
+def test_same_exception_when_fail_policy_propagates_api_error(error_type) -> None:
+    # Given
+    original = error_type(diagnostic=diagnostic())
+    failed = scanner("failure")
+    failed.error = original
+    gate = SimpleGate(
+        "fail", [failed, scanner("tail")], MeanScoreAggregator(), on_scanner_error=ScannerErrorPolicy.FAIL
+    )
+    # When
+    with pytest.raises(error_type) as caught:
+        gate.scan("input")
+    # Then: no verdict, no exception replacement.
+    assert caught.value is original
+    assert caught.value.diagnostic == diagnostic()

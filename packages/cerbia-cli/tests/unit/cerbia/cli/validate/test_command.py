@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import pytest
@@ -181,7 +182,11 @@ def test_validate_rejects_invalid_log_level_after_loading_config(tmp_path: Path)
     assert "VERBOSE" not in result.output
 
 
-def test_validate_accepts_info_without_rendering_scan_progress(tmp_path: Path) -> None:
+def test_validate_accepts_info_without_rendering_scan_progress(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(logging.getLogger(), "handlers", logging.getLogger().handlers[:])
     config_path = _write_config(tmp_path / "valid.yaml", _VALID_CONFIG)
 
     result = CliRunner().invoke(app, ["validate", str(config_path), "--log-level", "INFO"])
@@ -210,22 +215,46 @@ def test_validate_reports_runner_construction_error_with_exit_one(tmp_path: Path
     assert "Invalid config" in result.output
 
 
-def test_validate_creates_requested_log_file(tmp_path: Path) -> None:
+def test_validate_creates_requested_log_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.INFO)
+    root_logger = logging.getLogger()
+    original_handlers = root_logger.handlers
+    monkeypatch.setattr(root_logger, "handlers", original_handlers[:])
     config_path = _write_config(tmp_path / "valid.yaml", _VALID_CONFIG)
     log_path = tmp_path / "logs" / "validate.log"
 
-    result = CliRunner().invoke(app, ["validate", str(config_path), "--log-file", str(log_path)])
+    try:
+        result = CliRunner().invoke(app, ["validate", str(config_path), "--log-file", str(log_path)])
 
-    assert result.exit_code == 0
-    assert log_path.is_file()
+        assert result.exit_code == 0
+        assert log_path.is_file()
+    finally:
+        for handler in root_logger.handlers[:]:
+            if isinstance(handler, logging.FileHandler) and handler not in original_handlers:
+                root_logger.removeHandler(handler)
+                handler.close()
 
 
-def test_validate_warns_before_overwriting_log_file(tmp_path: Path) -> None:
+def test_validate_warns_before_overwriting_log_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.INFO)
+    root_logger = logging.getLogger()
+    original_handlers = root_logger.handlers
+    monkeypatch.setattr(root_logger, "handlers", original_handlers[:])
     config_path = _write_config(tmp_path / "valid.yaml", _VALID_CONFIG)
     log_path = _write_config(tmp_path / "validate.log", "previous log content")
 
-    result = CliRunner().invoke(app, ["validate", str(config_path), "--log-file", str(log_path)])
+    try:
+        result = CliRunner().invoke(app, ["validate", str(config_path), "--log-file", str(log_path)])
 
-    assert result.exit_code == 0
-    assert "Warning: overwriting existing log file" in result.output
-    assert log_path.name not in result.output
+        assert result.exit_code == 0
+        assert "Warning: overwriting existing log file" in result.output
+        assert log_path.name not in result.output
+    finally:
+        for handler in root_logger.handlers[:]:
+            if isinstance(handler, logging.FileHandler) and handler not in original_handlers:
+                root_logger.removeHandler(handler)
+                handler.close()
