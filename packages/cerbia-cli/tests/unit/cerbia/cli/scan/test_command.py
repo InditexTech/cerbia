@@ -1,6 +1,7 @@
 import json
 import logging
 import sys
+from io import StringIO
 from pathlib import Path
 from types import ModuleType
 from typing import TypedDict
@@ -14,12 +15,14 @@ from cerbia.cli.scan._command import scan
 from cerbia.core.apis import APIError
 from cerbia.core.apis.decisions import DecisionsResponse
 from cerbia.core.apis.systemone import SystemOneResponse
-from cerbia.core.config import LoaderConfig, ScannerConfig, ScoreAggregatorConfig, SimpleGateConfig
+from cerbia.core.config import LoaderConfig, ScannerConfig, ScoreAggregatorConfig, SimpleGateConfig, parse_config
 from cerbia.core.exceptions import CerbIAError
 from cerbia.core.models.entries import Entry
 from cerbia.core.models.results import EntryResult, ScanResult
 from cerbia.core.models.scans import ScanOutcome
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
+from pytest_mock import MockerFixture
+from rich.console import Console
 from typer.testing import CliRunner
 
 pytestmark = pytest.mark.unit
@@ -39,23 +42,31 @@ class _ScanPayload(TypedDict):
 _SCAN_PAYLOAD_ADAPTER = TypeAdapter(_ScanPayload)
 
 
-def test_scan_exits_when_output_path_is_not_json(mocker, tmp_path: Path) -> None:
-    console = mocker.patch("cerbia.cli.scan._command.Console").return_value
+@pytest.fixture
+def console(mocker: MockerFixture) -> Console:
+    console = Console(file=StringIO(), force_terminal=False, force_jupyter=False)
+    mocker.patch("cerbia.cli.scan._command.Console", return_value=console)
+    return console
+
+
+def test_scan_exits_when_output_path_is_not_json(mocker, tmp_path: Path, console: Console) -> None:
+    console_print = mocker.spy(console, "print")
 
     with pytest.raises(typer.Exit) as exc_info:
         scan(config=tmp_path / "config.yaml", output_path=tmp_path / "result.txt")
 
     assert exc_info.value.exit_code == 2
-    assert console.print.call_args_list == [
+    assert console_print.call_args_list == [
         call("[bold]CerbIA CLI Scan[/bold]"),
         call("[bold]Running scan...[/bold]"),
         call("[red]Error:[/red] --output path must have a .json extension."),
+        call(),
     ]
 
 
-def test_scan_exits_when_no_loader_is_configured_or_provided(mocker, tmp_path: Path) -> None:
+def test_scan_exits_when_no_loader_is_configured_or_provided(mocker, tmp_path: Path, console: Console) -> None:
     config = _build_config(loaders=[])
-    console = mocker.patch("cerbia.cli.scan._command.Console").return_value
+    console_print = mocker.spy(console, "print")
     mocker.patch("cerbia.cli.scan._command.load_config_from_yaml", return_value=config)
     mocker.patch("cerbia.cli.scan._command.configure_logging")
 
@@ -63,19 +74,58 @@ def test_scan_exits_when_no_loader_is_configured_or_provided(mocker, tmp_path: P
         scan(config=tmp_path / "config.yaml")
 
     assert exc_info.value.exit_code == 2
-    assert console.print.call_args_list == [
+    assert console_print.call_args_list == [
         call("[bold]CerbIA CLI Scan[/bold]"),
         call("[bold]Running scan...[/bold]"),
         call("[red]Error:[/red] provide --text, --file, or configure loaders in your config."),
+        call(),
     ]
 
 
-def test_scan_overrides_config_loaders_and_threshold_when_cli_inputs_are_provided(mocker, tmp_path: Path) -> None:
-    config = _build_config(loaders=[LoaderConfig(loader="configured.Loader")])
+@pytest.mark.parametrize("gate_type", ["simple", "cascade", "graph"])
+def test_scan_copies_config_with_cli_loader_override_for_each_gate_type(
+    gate_type: str, mocker, tmp_path: Path, console: Console
+) -> None:
+    raw_configs: dict[str, dict[str, JsonValue]] = {
+        "simple": {
+            "name": "override",
+            "loaders": [{"loader": "configured.Loader"}],
+            "scanners": [{"scanner": "configured.Scanner"}],
+            "score_aggregator": {"score_aggregator": "configured.Aggregator"},
+        },
+        "cascade": {
+            "name": "override",
+            "type": "cascade",
+            "loaders": [{"loader": "configured.Loader"}],
+            "stages": [
+                {
+                    "id": "final",
+                    "scanners": [{"scanner": "configured.Scanner"}],
+                    "score_aggregator": {"score_aggregator": "configured.Aggregator"},
+                    "threshold": 0.5,
+                }
+            ],
+        },
+        "graph": {
+            "name": "override",
+            "type": "graph",
+            "entry_node": "entry",
+            "loaders": [{"loader": "configured.Loader"}],
+            "nodes": [
+                {
+                    "id": "entry",
+                    "scanners": [{"scanner": "configured.Scanner"}],
+                    "score_aggregator": {"score_aggregator": "configured.Aggregator"},
+                    "threshold": 0.5,
+                }
+            ],
+        },
+    }
+    config = parse_config(raw_configs[gate_type])
+    before = config.model_dump()
     result = ScanResult(entry_results=[EntryResult(entry=Entry(text="first", source="inline"))])
     runner = mocker.Mock()
     runner.scan.return_value = result
-    mocker.patch("cerbia.cli.scan._command.Console")
     mocker.patch("cerbia.cli.scan._command.load_config_from_yaml", return_value=config)
     mocker.patch("cerbia.cli.scan._command.configure_logging")
     runner_factory = mocker.patch("cerbia.cli.scan._command.Runner", return_value=runner)
@@ -84,26 +134,27 @@ def test_scan_overrides_config_loaders_and_threshold_when_cli_inputs_are_provide
     output_path = tmp_path / "result.json"
 
     with pytest.raises(typer.Exit) as exc_info:
-        scan(config=tmp_path / "config.yaml", text=["first"], output_path=output_path, threshold=0.7)
+        scan(config=tmp_path / "config.yaml", text=["first"], output_path=output_path)
 
     assert exc_info.value.exit_code == 0
-    assert config.threshold == 0.7
-    assert config.loaders == [
+    runner_config = runner_factory.call_args.args[0]
+    assert runner_config is not config
+    assert runner_config.loaders == [
         LoaderConfig(loader="cerbia.core.loaders.text.TextLoader", init_args={"texts": ["first"]})
     ]
-    runner_factory.assert_called_once_with(config)
+    assert config.model_dump() == before
+    runner_factory.assert_called_once_with(runner_config)
     render.assert_called_once_with(result, False, mocker.ANY)
     write_json.assert_called_once_with(result, output_path)
 
 
-def test_scan_filters_results_when_unsafe_only_is_enabled(mocker, tmp_path: Path) -> None:
+def test_scan_filters_results_when_unsafe_only_is_enabled(mocker, tmp_path: Path, console: Console) -> None:
     config = _build_config()
     unsafe_entry = EntryResult(entry=Entry(text="unsafe", source="inline"), is_safe=False)
     runner = mocker.Mock()
     runner.scan.return_value = ScanResult(
         entry_results=[EntryResult(entry=Entry(text="safe", source="inline")), unsafe_entry]
     )
-    mocker.patch("cerbia.cli.scan._command.Console")
     mocker.patch("cerbia.cli.scan._command.load_config_from_yaml", return_value=config)
     mocker.patch("cerbia.cli.scan._command.configure_logging")
     mocker.patch("cerbia.cli.scan._command.Runner", return_value=runner)
@@ -116,9 +167,9 @@ def test_scan_filters_results_when_unsafe_only_is_enabled(mocker, tmp_path: Path
     assert render.call_args.args[0].entry_results == [unsafe_entry]
 
 
-def test_scan_exits_when_runner_raises_cerbia_error(mocker, tmp_path: Path) -> None:
+def test_scan_exits_when_runner_raises_cerbia_error(mocker, tmp_path: Path, console: Console) -> None:
     config = _build_config()
-    console = mocker.patch("cerbia.cli.scan._command.Console").return_value
+    console_print = mocker.spy(console, "print")
     mocker.patch("cerbia.cli.scan._command.load_config_from_yaml", return_value=config)
     mocker.patch("cerbia.cli.scan._command.configure_logging")
     mocker.patch("cerbia.cli.scan._command.Runner").return_value.scan.side_effect = CerbIAError(
@@ -129,16 +180,17 @@ def test_scan_exits_when_runner_raises_cerbia_error(mocker, tmp_path: Path) -> N
         scan(config=tmp_path / "config.yaml")
 
     assert exc_info.value.exit_code == 2
-    assert console.print.call_args_list == [
+    assert console_print.call_args_list == [
         call("[bold]CerbIA CLI Scan[/bold]"),
         call("[bold]Running scan...[/bold]"),
         call("[red]Error:[/red] scan failed: Bearer SCAN-ERROR-CANARY"),
+        call(),
     ]
 
 
-def test_scan_exits_when_runner_construction_raises_type_error(mocker, tmp_path: Path) -> None:
+def test_scan_exits_when_runner_construction_raises_type_error(mocker, tmp_path: Path, console: Console) -> None:
     config = _build_config()
-    console = mocker.patch("cerbia.cli.scan._command.Console").return_value
+    console_print = mocker.spy(console, "print")
     mocker.patch("cerbia.cli.scan._command.load_config_from_yaml", return_value=config)
     mocker.patch("cerbia.cli.scan._command.configure_logging")
     mocker.patch("cerbia.cli.scan._command.Runner", side_effect=TypeError("constructor error"))
@@ -147,16 +199,17 @@ def test_scan_exits_when_runner_construction_raises_type_error(mocker, tmp_path:
         scan(config=tmp_path / "config.yaml")
 
     assert exc_info.value.exit_code == 2
-    assert console.print.call_args_list == [
+    assert console_print.call_args_list == [
         call("[bold]CerbIA CLI Scan[/bold]"),
         call("[bold]Running scan...[/bold]"),
         call("[red]Error:[/red] scan failed: constructor error"),
+        call(),
     ]
 
 
-def test_scan_exits_when_runner_scan_raises_type_error(mocker, tmp_path: Path) -> None:
+def test_scan_exits_when_runner_scan_raises_type_error(mocker, tmp_path: Path, console: Console) -> None:
     config = _build_config()
-    console = mocker.patch("cerbia.cli.scan._command.Console").return_value
+    console_print = mocker.spy(console, "print")
     mocker.patch("cerbia.cli.scan._command.load_config_from_yaml", return_value=config)
     mocker.patch("cerbia.cli.scan._command.configure_logging")
     mocker.patch("cerbia.cli.scan._command.Runner").return_value.scan.side_effect = TypeError("scan error")
@@ -165,16 +218,19 @@ def test_scan_exits_when_runner_scan_raises_type_error(mocker, tmp_path: Path) -
         scan(config=tmp_path / "config.yaml")
 
     assert exc_info.value.exit_code == 2
-    assert console.print.call_args_list == [
+    assert console_print.call_args_list == [
         call("[bold]CerbIA CLI Scan[/bold]"),
         call("[bold]Running scan...[/bold]"),
         call("[red]Error:[/red] scan failed: scan error"),
+        call(),
     ]
 
 
-def test_scan_emits_a_fixed_info_milestone_and_uses_a_transient_status_while_scanning(mocker, tmp_path: Path) -> None:
+def test_scan_emits_a_fixed_info_milestone_and_uses_a_transient_status_while_scanning(
+    mocker, tmp_path: Path, console: Console
+) -> None:
     config = _build_config()
-    console = mocker.patch("cerbia.cli.scan._command.Console").return_value
+    console_print = mocker.spy(console, "print")
     progress_factory = mocker.patch("cerbia.cli.scan._command.Progress")
     progress = progress_factory.return_value
     mocker.patch("cerbia.cli.scan._command.SpinnerColumn")
@@ -190,7 +246,7 @@ def test_scan_emits_a_fixed_info_milestone_and_uses_a_transient_status_while_sca
         scan(config=tmp_path / "config.yaml")
 
     assert exc_info.value.exit_code == 0
-    assert console.print.call_args_list == [
+    assert console_print.call_args_list == [
         call("[bold]CerbIA CLI Scan[/bold]"),
         call("[bold]Running scan...[/bold]"),
     ]

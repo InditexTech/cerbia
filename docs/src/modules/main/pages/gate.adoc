@@ -1,5 +1,5 @@
 = Gates
-:description: Understand how simple and cascade gates turn scanner findings into an allow or block verdict.
+:description: Understand how simple, cascade, and graph gates turn scanner findings into an allow or block verdict.
 :page-tags: reference, gate, verdict
 :repo-url: https://github.com/InditexTech/cerbia
 :example-config-url: {repo-url}/blob/main/examples/cli-usage/simple.cerbia.yaml
@@ -10,11 +10,13 @@
 
 A gate checks one entry and returns a verdict: allow it or block it. A simple
 gate checks one scanner list; a cascade checks ordered stages that can allow,
-block, or defer to the next stage. Choose a simple gate for one round of checks
-and a cascade when checks need ordered decision points. An early cascade allow
-ends evaluation, so later stages do not provide checks for that entry.
+block, or defer to the next stage; a graph follows one route-selected path
+through a validated DAG. Choose a simple gate for one round of checks, a
+cascade when checks need ordered score decisions, or a graph when explicit
+current/history predicates choose the next node. An early allow ends evaluation,
+so later checks do not run for that entry.
 
-The runner calls the same `SecurityGate` protocol for either kind of gate and
+The runner calls the same `SecurityGate` protocol for all three gate types and
 gets a `GateVerdict`. You do not need to implement or configure that protocol
 directly; see xref:architecture.adoc[Architecture] for where the gate fits in
 the pipeline.
@@ -27,13 +29,13 @@ once in the flat findings list; cascade findings identify their owning stage,
 while simple findings have no stage. Simple results serialize `stages: null`.
 Top-level result data can include entry text and finding rationale.
 
-=== Errors shared by both gate types
+=== Errors shared by gate types
 
-Scanner errors follow the configured `on_scanner_error` policy. The available
-policies depend on gate type: simple gates support `fail`, `block`, and `skip`;
-cascades support `fail` and `block`. The sections below explain their effects
-on scanning and the verdict. See xref:configuration.adoc[Configuration] for
-defaults and YAML fields.
+Scanner and operational errors follow `on_scanner_error`. Simple gates support
+`fail`, `block`, and `skip`; cascades and graph gates support `fail` and
+`block`. Graph operational faults also include unsupported known content types,
+missing evidence, aggregation failures, invalid aggregates, and routing errors.
+See xref:configuration.adoc[Configuration] for their effects and YAML fields.
 
 == Simple Gates
 
@@ -147,3 +149,76 @@ Stage summaries expose `id`, `result`, and an optional diagnostic `score`.
 Normally reached stages include their score; unreached stages do not. Each
 completed finding appears once, in execution order, and its `stage` names the
 stage that ran its scanner.
+
+== Graph Gates
+
+A graph runs one scanner group at a time, starting from `entry_node`. Each node
+must resolve a threshold from its own value or the optional root default. A
+score above that threshold blocks immediately, before route selection. Only
+after a node passes its threshold are its routes checked in order; the first
+matching `goto` selects the next node. If no route matches, or there are no
+routes, the node allows. Routes only select another node and cannot directly
+allow or block. The configured graph must be a directed acyclic graph;
+validation checks every declared edge, including conditional edges that a
+particular input will not select. The runtime does not fan out, join branches,
+or infer a next node.
+
+The optional root `threshold` is inherited by nodes that omit their own value.
+A node override takes precedence, including `0.0`, as in cascade. A node with
+no root or local threshold is invalid. Only nodes on the selected path run;
+unreached nodes and their checks do not run.
+
+Conditions can use the current node or an optional ancestor. Ancestor evidence
+may not exist on a path that skips that node: missing score or finding evidence
+is a nonmatch, never an invented zero. Use `visited: false` to match absence.
+Nested `all` and `any` conditions evaluate left to right with short-circuiting.
+Comparisons require at least one bound: at most one lower (`gt` or `ge`) and
+at most one upper (`lt` or `le`), combined with AND. For example,
+`score: {ge: 0.3, lt: 0.8}` matches `0.3 <= score < 0.8`; the same rules
+apply to finding `risk_score`. Inverted ranges are invalid, and equal bounds
+are valid only as `ge` plus `le`. Score leaves read that
+node's local aggregate of severity-weighted positive-risk BLOCK findings;
+finding `risk_score` reads raw scanner risk. A history condition selects a
+route only and never changes the current node's aggregate or automatically
+combines scores/findings across nodes.
+
+The link:{repo-url}/blob/main/examples/cli-usage/graph.cerbia.yaml[executable
+graph example] requires both the triage local score range `0.2 <= score < 0.3`
+and a historical canary raw risk of at least `1.0` to select its first `goto`.
+The BLOCK/LOW canary has raw risk `1.0`, which severity-weights to local score
+`0.25`; that local score falls in the range and below the `0.3` triage threshold.
+Here, `score` is the current node's severity-weighted BLOCK aggregate, while
+`finding.risk_score` is the scanner's raw, unweighted risk. The unsafe example
+blocks because its review-node local score is `0.7125`, above the `0.5` node
+threshold, before its route is checked. This is a deterministic routing
+demonstration, not calibrated policy.
+
+A graph node with no eligible positive-risk BLOCK findings has local score
+`0.0`; its configured aggregator is not called. This includes nodes whose
+scanners only produce WARN or PASS findings. Scanner groups with a known
+unsupported content type, absent required evidence, aggregator errors or
+invalid aggregate values, and routing errors are operational faults; the graph
+either propagates errors or stops with a terminal block according to
+`on_scanner_error`.
+
+=== Trace, faults, and limits
+
+Graph results include only visited nodes, in execution order, and node-owned
+findings. Trace entries record selected `goto` route indexes, implicit allows,
+threshold blocks, local measured scores, and any operational fault category: `scanner_error`,
+`unsupported_content`, `missing_evidence`, `aggregator_error`,
+`invalid_aggregate`, or `routing_error`. With `on_scanner_error: fail`, scanner
+and aggregator exceptions propagate; structured graph faults raise
+`GraphExecutionError`. With `block`, the graph returns a terminal operational
+verdict, keeps completed findings, and does not route onward. If a fault blocks
+before a local score exists, the outer score `1.0` is synthetic fail-closed
+provenance, not scanner risk; a fault after aggregation retains the measured
+local score.
+
+Custom scanners and aggregators are trusted in-process code, not sandboxed.
+Ordinary Python exceptions may retain traceback frames and their local values;
+the gate does not clear exception frames or guarantee memory sanitization.
+Acyclic topology only guarantees finite route structure; it does not guarantee
+that every security check is present, that thresholds are calibrated, or that a
+policy is secure. There is no automatic history aggregation. The CLI can
+override the graph root threshold; explicit node thresholds keep precedence.

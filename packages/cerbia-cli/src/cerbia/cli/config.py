@@ -3,8 +3,9 @@ from pathlib import Path
 
 import typer
 import yaml
-from cerbia.core.config import CerbIAConfig, GateType, parse_config
+from cerbia.core.config import CerbIAConfig, parse_config
 from cerbia.core.exceptions import CerbIAConfigError, CerbIAError
+from cerbia.core.types import GateType
 from pydantic import ValidationError
 from rich.console import Console
 from rich.text import Text
@@ -19,7 +20,7 @@ def load_config_from_yaml(path: Path, output_console: Console, *, threshold: flo
     Args:
         path (Path): Filesystem path to the config YAML file.
         output_console (Console): Rich console for outputting warnings and errors.
-        threshold (float | None): Cascade root override applied before stage inheritance.
+        threshold (float | None): Root threshold override.
 
     Returns:
         CerbIAConfig: Validated configuration instance.
@@ -36,7 +37,7 @@ def load_config_from_yaml(path: Path, output_console: Console, *, threshold: flo
         if not isinstance(raw, dict):
             raise CerbIAConfigError(f"Expected YAML mapping, got {type(raw).__name__}")
 
-        if threshold is not None and raw.get("type") == GateType.CASCADE:
+        if threshold is not None and raw.get("type") in (GateType.CASCADE, GateType.GRAPH):
             raw = {**raw, "threshold": threshold}
 
         config = parse_config(raw)

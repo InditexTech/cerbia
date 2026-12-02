@@ -16,6 +16,10 @@ and this project adheres to
 
 ### Added
 
+- Added configurable graph gates with threshold-first node blocking, ordered
+  `goto` routing, score and raw-risk range predicates, and conditions over
+  earlier node history. Scan results expose visited nodes; graph configuration,
+  CLI validation and scanning, and a runnable example are included (#71).
 - Added opt-in configurable retries for Decisions and SystemOne API clients and
   scanners, with immutable defaults for transient HTTP statuses and controls for
   transport failures, backoff, elapsed-time budget, and `Retry-After`. Retries
@@ -23,6 +27,10 @@ and this project adheres to
 - Added sanitized API failure diagnostics with target, status, attempt count, and
   fixed validation and transport reasons; retry attempts are logged at `DEBUG`
   and terminal failures at `ERROR` (#73).
+
+### Fixed
+
+- Upgraded AnyIO to 4.15.0 to resolve test warnings (#71).
 
 ## [0.7.1] - 2026-11-19
 

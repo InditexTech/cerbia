@@ -2,11 +2,13 @@ import pytest
 from cerbia.core.config import LoaderConfig, PreprocessorConfig, ScannerConfig, ScoreAggregatorConfig, SimpleGateConfig
 from cerbia.core.exceptions import CerbIAConfigError
 from cerbia.core.models.entries import Entry
+from cerbia.core.models.results import GraphNodeResult
 from cerbia.core.models.scans import Finding, SkippedScanner
 from cerbia.core.runner import Runner
 from cerbia.core.security_gate import SimpleGate
 from cerbia.core.security_gate._models import GateVerdict
 from cerbia.core.types import Action, ContentType, ScannerErrorPolicy, Severity
+from pytest_mock import MockerFixture
 
 from .security_gate.cascade_support import Leaf, config, leaf, numerical, veto
 
@@ -261,6 +263,36 @@ def test_runner_results_and_components_are_isolated_across_reuse() -> None:
     assert first.loaders[0] is not second.loaders[0]
     assert repeated == independent
     assert repeated.entry_results[0].entry.text == "synthetic"
+
+
+@pytest.mark.parametrize("synthetic", [False, True])
+def test_runner_when_graph_verdict_has_no_findings_preserves_score_and_trace(
+    mocker: MockerFixture, synthetic: bool
+) -> None:
+    # Given
+    visit = (
+        GraphNodeResult(id="entry", result="block", fault="scanner_error")
+        if synthetic
+        else GraphNodeResult(id="entry", result="allow", score=0.0)
+    )
+    verdict = GateVerdict(
+        is_safe=not synthetic,
+        score=1.0 if synthetic else 0.0,
+        rationale="",
+        findings=[],
+        skipped_scanners=[],
+        nodes=(visit,),
+    )
+    mocker.patch("cerbia.core.runner.LoaderFactory.build").return_value.load.return_value = [
+        Entry(text="text", source="test")
+    ]
+    mocker.patch("cerbia.core.runner.GateFactory.build").return_value.scan.return_value = verdict
+    # When
+    result = Runner(_build_config()).scan().entry_results[0]
+    # Then
+    assert result.nodes == verdict.nodes
+    assert result.aggregated_score == verdict.score
+    assert result.is_safe == verdict.is_safe
 
 
 def _build_config(

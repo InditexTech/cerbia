@@ -151,7 +151,9 @@ class StoreRolloutAgent:
             if self.callback:
                 self.callback.on_tool_end(result)
         else:
-            assert self.callback is not None
+            if self.callback is None:
+                raise ValueError("Either middleware or callback_handler must be provided")
+
             self.callback.on_tool_start({"name": tool_name}, input_str=tool_input)
             if simulated_output is not None:
                 result = simulated_output

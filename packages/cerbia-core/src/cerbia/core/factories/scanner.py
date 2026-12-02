@@ -1,4 +1,4 @@
-from ..config import ScannerConfig
+from ..models.config import ScannerConfig
 from ..scanners.base import Scanner
 from .base import Factory
 

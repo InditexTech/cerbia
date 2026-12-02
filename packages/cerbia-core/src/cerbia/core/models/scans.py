@@ -43,6 +43,7 @@ class Finding(BaseModel):
         rationale (str): Human-readable explanation.
         matches (list[MatchSpan]): Spans of matched content, forwarded from the scanner's ``ScanOutcome``.
         stage (str | None): Owning cascade stage ID; None for a simple gate and omitted from serialization when None.
+        node (str | None): Owning graph node ID; omitted from serialization when absent.
     """
 
     scanner_id: str
@@ -53,6 +54,7 @@ class Finding(BaseModel):
     rationale: str
     matches: list[MatchSpan] = Field(default_factory=list)
     stage: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    node: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SkippedScanner(BaseModel):

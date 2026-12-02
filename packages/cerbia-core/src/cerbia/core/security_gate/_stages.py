@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from ..config import CascadeStageConfig
+from ..models.config import CascadeStageConfig
 from ..scanners.base import Scanner
 from ..score_aggregators import ScoreAggregator
 
