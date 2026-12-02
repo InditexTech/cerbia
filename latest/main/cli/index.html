@@ -72,7 +72,7 @@
 
 <title>CLI reference | CerbIA</title>
 
-    <link rel="canonical" href="https://inditextech.github.io/cerbia/0.7.1/main/cli/">
+    <link rel="canonical" href="https://inditextech.github.io/cerbia/0.8.0/main/cli/">
     <link rel="prev" href="../configuration/">
     <link rel="next" href="../gate/">
     <meta name="description" content="Use the CerbIA CLI to validate YAML pipelines and scan text or files from the command line.">
@@ -117,7 +117,7 @@
 
 <div class="page-versions">
   <button type="button" class="dt-tag dt-tag--solid dt-tag--selected header-toolbar__version header-toolbar__version--latest version-menu-toggle" title="Show other versions of page" aria-expanded="false">
-    <span class="dt-tag__label">0.7.1</span>
+    <span class="dt-tag__label">0.8.0</span>
     <span class="dt-tag__icon"><svg class="dt-icon" aria-hidden="true" focusable="false"><use href="../../../_/img/icons.svg#icon-chevron-down"></use></svg></span>
   </button>
   <div class="version-menu">
@@ -126,9 +126,12 @@
       <span class="dt-label dt-label--orange"><span class="dt-label__content">Prerelease</span></span>
     </a>
     <span class="version is-current" aria-current="page">
-      <span class="version__label">0.7.1</span>
+      <span class="version__label">0.8.0</span>
       <span class="dt-label dt-label--green"><span class="dt-label__content">Latest</span></span>
           </span>
+    <a class="version" href="../../../0.7.1/main/cli/">
+      <span class="version__label">0.7.1</span>
+    </a>
     <a class="version" href="../../../0.7.0/main/cli/">
       <span class="version__label">0.7.0</span>
     </a>
@@ -169,7 +172,7 @@
   </div>
 </header>
 
-<dialog id="search-dialog" class="search-dialog" aria-label="Search" data-search-index="ROOT-0.7.1.json">
+<dialog id="search-dialog" class="search-dialog" aria-label="Search" data-search-index="ROOT-0.8.0.json">
   <div class="dt-overlay dt-overlay--visible search-dialog__overlay">
     <div class="dt-overlay__content"></div>
     <div class="dt-modal dt-modal--small search-dialog__panel">
@@ -252,7 +255,7 @@
 
 <div class="body">
 
-<div id="side-menu" class="side-menu" data-component="ROOT" data-version="0.7.1" data-module="main">
+<div id="side-menu" class="side-menu" data-component="ROOT" data-version="0.8.0" data-module="main">
   <div class="side-menu__header">
     <div class="side-menu__header-start">
       <img class="side-menu__header-logo side-menu__header-logo--light" src="../../../cerbia-logo.png" width="24" height="24" alt="">
@@ -763,7 +766,7 @@
 
 <div class="page-versions">
   <button type="button" class="dt-tag dt-tag--solid dt-tag--selected header-toolbar__version header-toolbar__version--latest version-menu-toggle" title="Show other versions of page" aria-expanded="false">
-    <span class="dt-tag__label">0.7.1</span>
+    <span class="dt-tag__label">0.8.0</span>
     <span class="dt-tag__icon"><svg class="dt-icon" aria-hidden="true" focusable="false"><use href="../../../_/img/icons.svg#icon-chevron-down"></use></svg></span>
   </button>
   <div class="version-menu">
@@ -772,9 +775,12 @@
       <span class="dt-label dt-label--orange"><span class="dt-label__content">Prerelease</span></span>
     </a>
     <span class="version is-current" aria-current="page">
-      <span class="version__label">0.7.1</span>
+      <span class="version__label">0.8.0</span>
       <span class="dt-label dt-label--green"><span class="dt-label__content">Latest</span></span>
           </span>
+    <a class="version" href="../../../0.7.1/main/cli/">
+      <span class="version__label">0.7.1</span>
+    </a>
     <a class="version" href="../../../0.7.0/main/cli/">
       <span class="version__label">0.7.0</span>
     </a>
@@ -942,7 +948,7 @@ but cannot construct its pipeline exits <code>1</code> for <code>CerbIAError</co
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>--threshold</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Override the root threshold for this invocation. Explicit cascade stage thresholds take precedence.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Override the simple, cascade, or graph root threshold. Explicit node thresholds take precedence.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>--unsafe-only</code></p></td>
@@ -981,7 +987,7 @@ remain unchanged. Invalid root values or resulting defer bands exit <code>2</cod
 scanner construction. Simple threshold override behavior is unchanged.
 Set <code>defer_above</code> on every
 nonfinal stage and omit it on the final stage in YAML. Use
-<code>cerbia validate CONFIG.yaml</code> to construct and inspect either gate shape without
+<code>cerbia validate CONFIG.yaml</code> to construct and inspect any gate shape without
 loading entries or scanning them.</p>
 </div>
 <div class="paragraph">
@@ -1022,6 +1028,23 @@ and show <code>✓ SAFE</code>, <code>✗ UNSAFE</code>, <code>◇ DEFER</code>,
 green/red/yellow/dim panels. Scored panels use a <code>score=</code> subtitle.
 Cascade required scanners fail or block rather than generating skipped records;
 simple gates retain their skipped-scanner rows.</p>
+</div>
+<div class="paragraph">
+<p>Graph JSON includes <code>nodes</code> with only visited nodes in execution order,
+their selected <code>goto</code> route indexes, implicit allow or threshold block, and any
+operational fault category. Implicit allow and threshold block traces omit a
+route index. Graph findings use <code>node</code> ownership. Each node&#8217;s score is local; a
+history predicate does not aggregate earlier scores or findings. Operational
+blocks before a local score exists expose outer <code>aggregated_score: 1.0</code>, while
+the terminal visit has a <code>fault</code> and omits <code>score</code>. Faults after aggregation
+retain the measured local score. Graph topology and the configured routes are not repeated in
+the result. Simple and Cascade results omit <code>nodes</code> when absent. Result <code>nodes</code>
+contains visits, unlike configuration <code>nodes</code>, which declares the graph.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="shiki highlight"><code data-lang="json"><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4;--shiki-light-bg:#1E1E1E;--shiki-dark-bg:#1E1E1E"><span class="line"><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">{</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">"nodes"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:[{</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">"id"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"triage"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">,</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">"result"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"goto"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">,</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">"score"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">0.25</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">,</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">"route_index"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">0</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">,</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">"goto"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"review"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">},{</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">"id"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"review"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">,</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">"result"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178">"block"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">,</span><span style="--shiki-light:#9CDCFE;--shiki-dark:#9CDCFE">"score"</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">:</span><span style="--shiki-light:#B5CEA8;--shiki-dark:#B5CEA8">0.7125</span><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4">}]}</span></span></span></code></pre>
+</div>
 </div>
 <div class="listingblock">
 <div class="content">
@@ -1087,7 +1110,15 @@ potentially sensitive and store it accordingly.</p>
 <span class="line"><span style="--shiki-light:#DCDCAA;--shiki-dark:#DCDCAA">cerbia</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> scan</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> -c</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> examples/cli-usage/simple.cerbia.yaml</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> -f</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> input.txt</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> --unsafe-only</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> -o</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> results.json</span></span>
 <span class="line"></span>
 <span class="line"><span style="--shiki-light:#6A9955;--shiki-dark:#6A9955"># Inspect a configuration before running it.</span></span>
-<span class="line"><span style="--shiki-light:#DCDCAA;--shiki-dark:#DCDCAA">cerbia</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> validate</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> examples/cli-usage/simple.cerbia.yaml</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> --log-level</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> DEBUG</span></span></span></code></pre>
+<span class="line"><span style="--shiki-light:#DCDCAA;--shiki-dark:#DCDCAA">cerbia</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> validate</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> examples/cli-usage/simple.cerbia.yaml</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> --log-level</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> DEBUG</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#6A9955;--shiki-dark:#6A9955"># Validate and scan the history-routed graph using its configured inputs.</span></span>
+<span class="line"><span style="--shiki-light:#DCDCAA;--shiki-dark:#DCDCAA">cerbia</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> validate</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> examples/cli-usage/graph.cerbia.yaml</span></span>
+<span class="line"><span style="--shiki-light:#DCDCAA;--shiki-dark:#DCDCAA">cerbia</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> scan</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> --config</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> examples/cli-usage/graph.cerbia.yaml</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#6A9955;--shiki-dark:#6A9955"># CLI text and file inputs replace configured loaders for this invocation.</span></span>
+<span class="line"><span style="--shiki-light:#DCDCAA;--shiki-dark:#DCDCAA">cerbia</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> scan</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> -c</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> examples/cli-usage/graph.cerbia.yaml</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> -t</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> "A short message"</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> -o</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> graph.json</span></span>
+<span class="line"><span style="--shiki-light:#DCDCAA;--shiki-dark:#DCDCAA">cerbia</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> scan</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> -c</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> examples/cli-usage/graph.cerbia.yaml</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> -f</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> input.txt</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> --unsafe-only</span><span style="--shiki-light:#569CD6;--shiki-dark:#569CD6"> -o</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> graph-unsafe.json</span></span></span></code></pre>
 </div>
 </div>
 </div>
@@ -1130,7 +1161,7 @@ potentially sensitive and store it accordingly.</p>
       </div>
       <div class="page-footer__contribute-buttons">
 
-<a class="dt-button dt-button--ghost dt-button--icon-and-label dt-button--icon-action page-footer__propose-change" href="https://github.com/InditexTech/cerbia/blob/docs/v0.7.1/docs/src/modules/main/pages/cli.adoc">
+<a class="dt-button dt-button--ghost dt-button--icon-and-label dt-button--icon-action page-footer__propose-change" href="https://github.com/InditexTech/cerbia/blob/docs/v0.8.0/docs/src/modules/main/pages/cli.adoc">
   <span class="dt-button__content">
     Propose a change
     <span class="dt-button__icon dt-button__icon-action"><svg class="dt-icon" aria-hidden="true" focusable="false"><use href="../../../_/img/icons.svg#icon-external-link"></use></svg></span>
