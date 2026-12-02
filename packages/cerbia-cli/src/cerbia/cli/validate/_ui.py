@@ -1,8 +1,10 @@
 from typing import assert_never
 
 from cerbia.core.config import CerbIAConfig
+from cerbia.core.models.config import CascadeGateConfig, GraphGateConfig, GraphRouteConfig, SimpleGateConfig
+from cerbia.core.models.graph import AllCondition, AnyCondition, GraphCondition, LeafCondition
 from cerbia.core.runner import Runner
-from cerbia.core.security_gate import CascadeGate, SimpleGate
+from cerbia.core.security_gate import CascadeGate, GraphGate, SimpleGate
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -22,8 +24,12 @@ def render_validation_summary(config: CerbIAConfig, runner: Runner, output_conso
     table.add_column("Scanners", ratio=3)
     table.add_column("#", justify="right", style="dim")
 
-    match runner.gate:
-        case CascadeGate() as gate:
+    match config:
+        case CascadeGateConfig():
+            if not isinstance(runner.gate, CascadeGate):
+                raise TypeError("Cascade config constructed a non-cascade gate")
+
+            gate = runner.gate
             table = Table(show_header=True, expand=True, border_style="green", show_lines=True)
             table.add_column("Stage", style="bold cyan")
             table.add_column("Scanners")
@@ -50,7 +56,26 @@ def render_validation_summary(config: CerbIAConfig, runner: Runner, output_conso
                 )
 
             output_console.print(Text(f"Gate: {gate.name} · cascade · on_scanner_error={gate.on_scanner_error}"))
-        case SimpleGate():
+        case GraphGateConfig():
+            if not isinstance(runner.gate, GraphGate):
+                raise TypeError("Graph config constructed a non-graph gate")
+
+            gate = runner.gate
+            table = Table(show_header=True, expand=True, border_style="green", show_lines=True)
+            table.add_column("Node", style="bold cyan")
+            table.add_column("Threshold", justify="right")
+            table.add_column("Scanners")
+            table.add_column("Routes", ratio=3)
+            for node in gate.nodes:
+                scanner_names = [type(scanner).__name__ for scanner in node.scanners]
+                routes = Text("\n").join(_format_graph_route(index, route) for index, route in enumerate(node.routes))
+                if not node.routes:
+                    routes = Text("—")
+                table.add_row(Text(node.id), f"{node.threshold:g}", Text(", ".join(scanner_names)), routes)
+            output_console.print(Text(f"Gate: {gate.name} · graph · entry={gate.entry_node}"))
+        case SimpleGateConfig():
+            if not isinstance(runner.gate, SimpleGate):
+                raise TypeError("Simple config constructed a non-simple gate")
             scanner_names = [type(scanner).__name__ for scanner in runner.gate.scanners]
             table.add_row(runner.gate.name, ", ".join(scanner_names), str(len(scanner_names)))
         case unreachable:
@@ -67,3 +92,36 @@ def render_validation_summary(config: CerbIAConfig, runner: Runner, output_conso
             padding=(0, 1),
         )
     )
+
+
+def _format_graph_route(index: int, route: GraphRouteConfig) -> Text:
+    result = Text(f"{index}: ")
+    condition = "otherwise" if route.when is None else _format_graph_condition(route.when)
+    result.append(condition)
+    return result.append(f" → goto {route.goto}")
+
+
+def _format_graph_condition(condition: GraphCondition) -> str:
+    match condition:
+        case LeafCondition(node=node, score=score, finding=finding, visited=visited):
+            selected = f"{node}." if node is not None else ""
+            if score is not None:
+                return " and ".join(
+                    f"{selected}score {operator} {boundary}"
+                    for operator, boundary in score.model_dump(exclude_none=True).items()
+                )
+
+            if finding is not None:
+                filters = ", ".join(f"{key}={value}" for key, value in finding.model_dump(exclude_none=True).items())
+                return f"{selected}finding({filters})"
+
+            return f"{selected}visited={visited}"
+
+        case AllCondition(all=children):
+            return "all(" + "; ".join(_format_graph_condition(child) for child in children) + ")"
+
+        case AnyCondition(any=children):
+            return "any(" + "; ".join(_format_graph_condition(child) for child in children) + ")"
+
+        case unreachable:
+            assert_never(unreachable)

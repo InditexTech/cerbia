@@ -1,5 +1,5 @@
 import pytest
-from cerbia.core.models.stages import StageResult
+from cerbia.core.models.results import StageResult
 from cerbia.core.security_gate import GateVerdict
 from pydantic import ValidationError
 

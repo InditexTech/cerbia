@@ -1,14 +1,21 @@
 import pytest
 from cerbia.core.apis.decisions import DecisionsResponse
 from cerbia.core.apis.systemone import SystemOneResponse
-from cerbia.core.config import CascadeGateConfig, ScoreAggregatorConfig, SimpleGateConfig, parse_config
+from cerbia.core.config import (
+    CascadeGateConfig,
+    GraphGateConfig,
+    GraphRouteConfig,
+    ScoreAggregatorConfig,
+    SimpleGateConfig,
+    parse_config,
+)
 from cerbia.core.exceptions import CerbIAConfigError
 from cerbia.core.factories import GateFactory
 from cerbia.core.models.scans import ScanOutcome
 from cerbia.core.registries.url import UrlRegistry
-from cerbia.core.security_gate import BuiltStage, CascadeGate, SecurityGate, SimpleGate
+from cerbia.core.security_gate import BuiltGraphNode, BuiltStage, CascadeGate, GraphGate, SecurityGate, SimpleGate
 from cerbia.core.types import Action, ContentType, Severity
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 pytestmark = pytest.mark.unit
 
@@ -257,4 +264,284 @@ def test_invalid_when_simple_factory_receives_cascade_rejects_without_runtime_st
     config = cascade([numerical("last", [local()])])
     # When / Then
     with pytest.raises(CerbIAConfigError, match="requires a simple gate"):
+        GateFactory.build_simple(config)
+
+
+class GraphScanner:
+    scanner_name = "Graph test"
+    content_types: tuple[ContentType, ...] | None = None
+    constructions: list[str] = []
+    scans: list[str] = []
+
+    def __init__(self, scanner_id: str, url_registry: UrlRegistry | None = None, **metadata: JsonValue) -> None:
+        self.scanner_id = scanner_id
+        self.action = metadata.get("action", Action.WARN)
+        self.severity = metadata.get("severity", Severity.HIGH)
+        self.registry = url_registry
+        self.constructions.append(scanner_id)
+
+    def scan(self, text: str) -> ScanOutcome:
+        self.scans.append(self.scanner_id)
+        return ScanOutcome(risk_score=0.0, rationale="Clean")
+
+
+class GraphAggregator:
+    constructions: list[str] = []
+    computations: list[list[float]] = []
+
+    def __init__(self, node: str) -> None:
+        self.constructions.append(node)
+
+    def compute(self, scores: list[float]) -> float:
+        self.computations.append(scores)
+        return max(scores, default=0.0)
+
+
+def raw_node(identifier: str, routes: list[dict[str, JsonValue]]) -> dict[str, JsonValue]:
+    return {
+        "id": identifier,
+        "scanners": [{"scanner": f"{__name__}.GraphScanner", "init_args": {"scanner_id": identifier}}],
+        "score_aggregator": {"score_aggregator": f"{__name__}.GraphAggregator", "init_args": {"node": identifier}},
+        "routes": list(routes),
+    }
+
+
+def graph() -> GraphGateConfig:
+    return GraphGateConfig.model_validate(
+        {
+            "type": "graph",
+            "name": "test",
+            "entry_node": "first",
+            "threshold": 0.5,
+            "nodes": [
+                raw_node("first", [{"goto": "last"}]),
+                raw_node("last", []),
+            ],
+        }
+    )
+
+
+@pytest.fixture
+def builder():
+    GraphScanner.constructions.clear()
+    GraphScanner.scans.clear()
+    GraphAggregator.constructions.clear()
+    GraphAggregator.computations.clear()
+    return GateFactory.build_nodes
+
+
+def test_construction_when_graph_has_unvisited_nodes_is_eager_without_scanning(builder) -> None:
+    # Given
+    config = graph()
+    # When
+    nodes = builder(config)
+    # Then
+    assert tuple(node.id for node in nodes) == ("first", "last")
+    assert GraphScanner.constructions == ["first", "last"]
+    assert GraphAggregator.constructions == ["first", "last"]
+    assert GraphScanner.scans == GraphAggregator.computations == []
+
+
+def test_registry_when_builds_repeat_is_shared_only_within_graph(builder) -> None:
+    # Given
+    config = graph()
+    # When
+    first, second = builder(config), builder(config)
+    # Then
+    assert isinstance(first[0].scanners[0].registry, UrlRegistry)
+    assert first[0].scanners[0].registry is first[1].scanners[0].registry
+    assert first[0].scanners[0].registry is not second[0].scanners[0].registry
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("scanner_id", ""),
+        ("scanner_id", "  "),
+        ("scanner_id", 3),
+        ("scanner_id", None),
+        ("action", "invalid"),
+        ("action", None),
+        ("action", True),
+        ("action", []),
+        ("severity", "invalid"),
+        ("severity", None),
+        ("severity", True),
+        ("severity", {}),
+    ],
+)
+def test_metadata_when_actual_scanner_is_malformed_rejects_before_scan(builder, field: str, value: JsonValue) -> None:
+    # Given
+    config = graph()
+    config.nodes[0].scanners[0].init_args[field] = value
+    # When: node building constructs components but leaves metadata validation to GraphGate.
+    nodes = builder(config)
+    assert len(nodes) == 2
+    # Then
+    with pytest.raises(CerbIAConfigError, match="first.*scanner"):
+        GateFactory.build(config)
+    assert GraphScanner.scans == []
+
+
+@pytest.mark.parametrize("same_node", [False, True])
+def test_ownership_when_actual_ids_repeat_rejects_globally(builder, same_node: bool) -> None:
+    # Given
+    config = graph()
+    if same_node:
+        node = config.nodes[0].model_copy(update={"scanners": config.nodes[0].scanners * 2})
+        config = config.model_copy(update={"nodes": (node, config.nodes[1])})
+    else:
+        config.nodes[1].scanners[0].init_args["scanner_id"] = "first"
+    # When / Then
+    assert len(builder(config)) == 2
+    with pytest.raises(CerbIAConfigError, match="repeats scanner ID.*first"):
+        GateFactory.build(config)
+    assert GraphScanner.scans == []
+
+
+@pytest.mark.parametrize(
+    "selected,scanner_id,valid",
+    [
+        (None, "last", True),
+        ("last", "last", True),
+        ("first", "first", True),
+        (None, "first", False),
+        ("last", "first", False),
+        ("first", "last", False),
+        ("first", "GraphScanner", False),
+        ("first", " first", False),
+    ],
+)
+def test_reference_when_nested_leaf_selects_node_uses_actual_membership(builder, selected, scanner_id, valid) -> None:
+    # Given
+    leaf = {"finding": {"scanner_id": scanner_id}, **({"node": selected} if selected else {})}
+    config = graph()
+    routes = (GraphRouteConfig.model_validate({"when": {"any": [{"visited": True}, {"all": [leaf]}]}, "goto": "sink"}),)
+    node = config.nodes[1].model_copy(update={"routes": routes})
+    sink = config.nodes[1].model_copy(update={"id": "sink"})
+    sink = sink.model_copy(
+        update={"scanners": (sink.scanners[0].model_copy(update={"init_args": {"scanner_id": "sink"}}),)}
+    )
+    config = config.model_copy(update={"nodes": (config.nodes[0], node, sink)})
+    # When / Then
+    if valid:
+        assert len(builder(config)) == 3
+        assert isinstance(GateFactory.build(config), GraphGate)
+    else:
+        assert len(builder(config)) == 3
+        with pytest.raises(CerbIAConfigError, match="last.*scanner.*selected node"):
+            GateFactory.build(config)
+    assert GraphScanner.scans == []
+
+
+@pytest.mark.parametrize("action", ["warn", "pass", "block"])
+def test_construction_when_group_has_any_supported_action_is_legal(builder, action: str) -> None:
+    # Given
+    config = graph()
+    config.nodes[0].scanners[0].init_args["action"] = action
+    # When
+    nodes = builder(config)
+    # Then
+    assert nodes[0].scanners[0].action == action
+
+
+def test_validation_when_caller_collections_mutate_keeps_retained_graph(builder) -> None:
+    # Given
+    built = builder(graph())
+    routes, scanners = list(built[0].routes), list(built[0].scanners)
+    first = BuiltGraphNode(
+        id="first",
+        scanners=scanners,
+        score_aggregator=built[0].score_aggregator,
+        threshold=built[0].threshold,
+        routes=routes,
+    )
+    nodes = [first, built[1]]
+    # When
+    retained = GraphGate("test", "first", nodes)
+    routes.clear()
+    scanners.clear()
+    nodes.clear()
+    built[0].scanners[0].scanner_id = "changed"
+    # Then
+    assert tuple(retained.by_id) == ("first", "last")
+    assert retained.nodes[0].routes[0].goto == "last"
+    assert len(retained.nodes[0].scanners) == 1
+    assert retained.scanner_ids == {"first": ("first",), "last": ("last",)}
+    with pytest.raises(TypeError):
+        retained.scanner_ids["first"] = ("changed",)
+    with pytest.raises(TypeError):
+        retained.by_id["first"] = built[1]
+    with pytest.raises(ValidationError, match="frozen_instance"):
+        first.id = "changed"
+
+
+@pytest.mark.parametrize("entry,routes", [("missing", [{"goto": "last"}]), ("first", [{"goto": "first"}])])
+def test_shared_validation_when_direct_nodes_have_invalid_topology_rejects(builder, entry, routes) -> None:
+    # Given
+    nodes = builder(graph())
+    node = BuiltGraphNode(
+        id="first",
+        scanners=nodes[0].scanners,
+        score_aggregator=nodes[0].score_aggregator,
+        threshold=nodes[0].threshold,
+        routes=tuple(GraphRouteConfig.model_validate(route) for route in routes),
+    )
+    # When / Then
+    with pytest.raises(CerbIAConfigError):
+        GraphGate("test", entry, [node, nodes[1]])
+    assert GraphScanner.scans == []
+
+
+def test_routes_when_original_models_are_mutated_keep_independent_copy(builder) -> None:
+    # Given
+    config = graph()
+    original = config.nodes[0].routes[0]
+    # When
+    nodes = builder(config)
+    object.__setattr__(original, "goto", "missing")
+    # Then
+    assert nodes[0].routes[0].goto == "last"
+
+
+def test_static_validation_when_config_is_bypassed_rejects_before_construction(builder) -> None:
+    # Given
+    config = graph().model_copy(update={"entry_node": "unknown"})
+    # When / Then
+    with pytest.raises(CerbIAConfigError, match="entry_node"):
+        builder(config)
+    assert GraphScanner.constructions == GraphAggregator.constructions == []
+
+
+def test_parse_when_static_graph_is_invalid_constructs_nothing(builder) -> None:
+    # Given
+    raw = {
+        "type": "graph",
+        "name": "test",
+        "entry_node": "first",
+        "threshold": 0.5,
+        "nodes": [raw_node("first", [{"goto": "first"}])],
+    }
+    # When / Then
+    with pytest.raises(ValidationError, match="graph_cycle"):
+        GraphGateConfig.model_validate(raw)
+    assert GraphScanner.constructions == GraphAggregator.constructions == []
+
+
+def test_factory_when_graph_runtime_exists_constructs_without_scanning(builder) -> None:
+    # Given
+    config = graph()
+    # When
+    runtime = GateFactory.build(config)
+    # Then
+    assert isinstance(runtime, GraphGate)
+    assert tuple(node.id for node in runtime.nodes) == ("first", "last")
+    assert GraphScanner.scans == GraphAggregator.computations == []
+
+
+def test_factory_when_graph_passed_to_build_simple_rejects() -> None:
+    # Given
+    config = graph()
+    # When / Then
+    with pytest.raises(CerbIAConfigError, match="simple gate"):
         GateFactory.build_simple(config)

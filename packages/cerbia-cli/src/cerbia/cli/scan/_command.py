@@ -1,10 +1,10 @@
 import logging
 from pathlib import Path
-from typing import Annotated, assert_never
+from typing import Annotated
 
 import typer
-from cerbia.core.config import CascadeGateConfig, LoaderConfig, SimpleGateConfig
 from cerbia.core.exceptions import CerbIAError
+from cerbia.core.models.config import LoaderConfig, SimpleGateConfig
 from cerbia.core.models.results import ScanResult
 from cerbia.core.runner import Runner
 from rich.console import Console
@@ -38,7 +38,7 @@ def scan(
     ] = None,
     threshold: Annotated[
         float | None,
-        typer.Option("--threshold", help="Override root threshold; explicit cascade stage thresholds take precedence."),
+        typer.Option("--threshold", help="Override the root threshold."),
     ] = None,
     unsafe_only: Annotated[
         bool,
@@ -60,7 +60,7 @@ def scan(
         output_path (Path | None): Optional .json output path; an existing file is overwritten.
         log_level (str | None): Optional logging level override.
         log_file (Path | None): Optional log file path; an existing log file is overwritten.
-        threshold (float | None): Root threshold override; explicit cascade stage thresholds take precedence.
+        threshold (float | None): Root threshold override.
         unsafe_only (bool): Filter output to unsafe entries and omit zero-risk findings and skipped scanners from
             console panels. Scan execution is unchanged.
 
@@ -103,13 +103,7 @@ def scan(
             if cfg.loaders:
                 logger.warning("CLI input overrides the loaders configured in the config file")
 
-            match cfg:
-                case SimpleGateConfig():
-                    cfg.loaders = loaders
-                case CascadeGateConfig():
-                    cfg = cfg.model_copy(update={"loaders": loaders})
-                case unreachable:
-                    assert_never(unreachable)
+            cfg = cfg.model_copy(update={"loaders": loaders})
 
         if threshold is not None and isinstance(cfg, SimpleGateConfig):
             cfg.threshold = threshold
