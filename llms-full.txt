@@ -141,7 +141,7 @@ Use the CLI for repeatable command-line runs. For Python applications that const
 
 Source: https://inditextech.github.io/cerbia/prerelease/cerbia-core/
 
-`cerbia-core` provides `cerbia.core`, the configurable pipeline used by CerbIA integrations. It includes entries, loaders, preprocessors, scanners, score aggregators, configuration models, `Runner`, and the `SecurityGate` protocol with its `SimpleGate` and `CascadeGate` implementations.
+`cerbia-core` provides `cerbia.core`, the configurable pipeline used by CerbIA integrations. It includes entries, loaders, preprocessors, scanners, score aggregators, configuration models, `Runner`, and the `SecurityGate` protocol with its `SimpleGate`, `CascadeGate`, and `GraphGate` implementations.
 
 ## Install
 
@@ -412,7 +412,7 @@ cerbia scan --config examples/cli-usage/simple.cerbia.yaml --text "Text to scan"
 | `--text`, `-t` | Repeatable inline input. Any supplied values replace configured loaders. |
 | `--file`, `-f` | Repeatable file input. Any supplied values replace configured loaders. |
 | `--output`, `-o` | Write JSON results to a path ending in `.json`; an existing file is overwritten. |
-| `--threshold` | Override the root threshold for this invocation. Explicit cascade stage thresholds take precedence. |
+| `--threshold` | Override the simple, cascade, or graph root threshold. Explicit node thresholds take precedence. |
 | `--unsafe-only` | Show and serialize only unsafe entry results. It does not change scanner execution. |
 | `--log-level` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`. |
 | `--log-file` | Write logs to this path instead of standard error; an existing file is overwritten. |
@@ -423,7 +423,7 @@ The `--unsafe-only` option filters console output and `entry_results` in JSON; i
 
 Inline text and file options replace every loader configured in YAML. When no override is supplied, the configuration’s loaders are used. The command rejects a run with no loaders after this selection.
 
-For root `type: cascade`, `--threshold` replaces or supplies the root YAML threshold before parsing and stage inheritance. Stages without their own threshold inherit the CLI value; explicit stage thresholds, including `0.0`, remain unchanged. Invalid root values or resulting defer bands exit `2` before scanner construction. Simple threshold override behavior is unchanged. Set `defer_above` on every nonfinal stage and omit it on the final stage in YAML. Use `cerbia validate CONFIG.yaml` to construct and inspect either gate shape without loading entries or scanning them.
+For root `type: cascade`, `--threshold` replaces or supplies the root YAML threshold before parsing and stage inheritance. Stages without their own threshold inherit the CLI value; explicit stage thresholds, including `0.0`, remain unchanged. Invalid root values or resulting defer bands exit `2` before scanner construction. Simple threshold override behavior is unchanged. Set `defer_above` on every nonfinal stage and omit it on the final stage in YAML. Use `cerbia validate CONFIG.yaml` to construct and inspect any gate shape without loading entries or scanning them.
 
 `FileLoader` treats missing paths and extension-filtered paths as no entries, so a `--file` value can produce an empty, safe result rather than an error. With no explicit logging options, the standalone command preserves the host logging setup when one exists. In a standalone process with no root handlers it installs an `INFO` stderr handler for that CLI process; if a root handler already exists, it installs nothing. This CLI-owned behavior differs from reusing CerbIA as a library import, which has no logging-configuration side effects. Explicit logging options control that CLI invocation.
 
@@ -434,6 +434,12 @@ The terminal output groups findings by entry. Each scanner row shows its outcome
 Simple-gate JSON includes `stages: null`. Cascade JSON contains ordered stage summaries with exactly `id`, `result` (`allow`, `block`, `defer`, or `not_reached`), and an optional finite score in `[0, 1]`. Unreached stages omit score. An operational block also omits its stage score; its bounded explanation is in the entry rationale and its aggregate score is the fail-closed sentinel `1.0`, not a threat probability.
 
 Each cascade finding has `stage`, assigned by the gate. The flat `findings` list contains all executed stages' completed scanner findings exactly once in execution order, including deferred stages. Each stage scores only its own outcomes; earlier findings are retained but never rescored. Simple findings omit `stage` when unset. Panels group by this field and show `✓ SAFE`, `✗ UNSAFE`, `◇ DEFER`, or `⊘ NOT REACHED` in green/red/yellow/dim panels. Scored panels use a `score=` subtitle. Cascade required scanners fail or block rather than generating skipped records; simple gates retain their skipped-scanner rows.
+
+Graph JSON includes `nodes` with only visited nodes in execution order, their selected `goto` route indexes, implicit allow or threshold block, and any operational fault category. Implicit allow and threshold block traces omit a route index. Graph findings use `node` ownership. Each node’s score is local; a history predicate does not aggregate earlier scores or findings. Operational blocks before a local score exists expose outer `aggregated_score: 1.0`, while the terminal visit has a `fault` and omits `score`. Faults after aggregation retain the measured local score. Graph topology and the configured routes are not repeated in the result. Simple and Cascade results omit `nodes` when absent. Result `nodes` contains visits, unlike configuration `nodes`, which declares the graph.
+
+```
+{"nodes":[{"id":"triage","result":"goto","score":0.25,"route_index":0,"goto":"review"},{"id":"review","result":"block","score":0.7125}]}
+```
 
 ```
 {"stages":[{"id":"text","result":"defer","score":0.2},{"id":"secrets-and-urls","result":"block","score":0.71}]}
@@ -463,6 +469,14 @@ cerbia scan -c examples/cli-usage/simple.cerbia.yaml -f input.txt --unsafe-only 
 
 # Inspect a configuration before running it.
 cerbia validate examples/cli-usage/simple.cerbia.yaml --log-level DEBUG
+
+# Validate and scan the history-routed graph using its configured inputs.
+cerbia validate examples/cli-usage/graph.cerbia.yaml
+cerbia scan --config examples/cli-usage/graph.cerbia.yaml
+
+# CLI text and file inputs replace configured loaders for this invocation.
+cerbia scan -c examples/cli-usage/graph.cerbia.yaml -t "A short message" -o graph.json
+cerbia scan -c examples/cli-usage/graph.cerbia.yaml -f input.txt --unsafe-only -o graph-unsafe.json
 ```
 
 ---
@@ -471,17 +485,17 @@ cerbia validate examples/cli-usage/simple.cerbia.yaml --log-level DEBUG
 
 Source: https://inditextech.github.io/cerbia/prerelease/main/configuration/
 
-CerbIA reads one flat YAML mapping for one security gate. Shared pipeline fields stay at the root; `type: simple` or an absent `type` selects the simple scanner-list variant, while `type: cascade` selects ordered stages. At construction, `GateFactory` dispatches once to `SimpleGate` or `CascadeGate`; both implement the `SecurityGate` protocol used by `Runner` for each entry.
+CerbIA reads one flat YAML mapping for one security gate. Shared pipeline fields stay at the root; `type: simple` or an absent `type` selects the simple scanner-list variant, `type: cascade` selects ordered stages, and `type: graph` selects explicit single-path routing. At construction, `GateFactory` dispatches to the matching gate implementation; all three implement the `SecurityGate` protocol used by `Runner` for each entry.
 
 ## Configuration lifecycle
 
 ### Schema validation
 
-All configuration models live in `cerbia.core.config`: component records, `SimpleGateConfig`, `CascadeGateConfig`, `CascadeStageConfig`, and `GateType` (`simple`/`cascade`). `CerbIAConfig` is the discriminated root union. Construct or directly validate simple models with `SimpleGateConfig` or `SimpleGateConfig.model_validate`; validate either variant with the adapter. Both root variants constrain `type` with a literal `GateType` member.
+All configuration models live in `cerbia.core.config`: component records, `SimpleGateConfig`, `CascadeGateConfig`, `CascadeStageConfig`, `GraphGateConfig`, and `GateType` (`simple`/`cascade`/`graph`). `CerbIAConfig` is the discriminated root union. Construct or directly validate simple models with `SimpleGateConfig` or `SimpleGateConfig.model_validate`; validate any variant with the adapter. Each root variant constrains `type` with a literal `GateType` member.
 
-`CONFIG_ADAPTER` is a Pydantic `TypeAdapter` over the `CerbIAConfig` discriminated union (`Field(discriminator="type")`). Its outer `BeforeValidator` copies in the simple tag only when `type` is absent; null or unknown tags are rejected, and the caller’s mapping is not mutated. `parse_config` is a thin mapping entry point to this adapter; it does not dispatch variants itself. Serialized configs always include `type: simple` or `type: cascade`, including defaulted simple configs. The union JSON schema exposes its discriminator and both variants. Use the adapter for raw mappings, JSON, or already constructed models.
+`CONFIG_ADAPTER` is a Pydantic `TypeAdapter` over the `CerbIAConfig` discriminated union (`Field(discriminator="type")`). Its outer `BeforeValidator` copies in the simple tag only when `type` is absent; null or unknown tags are rejected, and the caller’s mapping is not mutated. `parse_config` is a thin mapping entry point to this adapter; it does not dispatch variants itself. Serialized configs always include the selected `type`, including defaulted simple configs. The union JSON schema exposes its discriminator and all variants. Use the adapter for raw mappings, JSON, or already constructed models.
 
-`parse_config` validates the root model before constructing components. Cascade roots reject simple-only `scanners`, `score_aggregator`, and `fail_fast`; simple roots reject `stages`. Unknown fields and the old `gate` wrapper are rejected. Component paths remain strings and `init_args` is forwarded to constructors. `Runner` requires at least one loader; both variants require scanners at construction, and each cascade stage requires its own scanners.
+`parse_config` validates the root model before constructing components. Cascade roots reject simple-only `scanners`, `score_aggregator`, and `fail_fast`; simple roots reject `stages`. Unknown fields and the old `gate` wrapper are rejected. Component paths remain strings and `init_args` is forwarded to constructors. `Runner` requires at least one loader; simple and cascade gates require scanners at construction, and each cascade stage and graph node requires its own scanners.
 
 ### Component construction
 
@@ -491,16 +505,17 @@ All configuration models live in `cerbia.core.config`: component records, `Simpl
 
 ## Flat configuration shapes
 
-Both variants keep the pipeline name, loaders, and preprocessors at the root. The scanner and scoring fields distinguish their flat shapes:
+All three variants keep the pipeline name, loaders, and preprocessors at the root. The scanner and scoring fields distinguish their flat shapes:
 
 | Variant | Root fields | Evaluation |
 | --- | --- | --- |
 | Simple (`type: simple` or omitted) | `scanners`, `score_aggregator`, `threshold`, `fail_fast`, `on_scanner_error` | One ordered scanner list and one aggregate verdict per entry. |
 | Cascade (`type: cascade`) | `stages`, optional root `threshold`, `on_scanner_error` | Ordered stages with stage-owned scanners, aggregators, and score decisions. |
+| Graph (`type: graph`) | `entry_node`, ordered `nodes`, optional `threshold`, `on_scanner_error` | Threshold-gated nodes with optional `goto` routes through a validated DAG. |
 
-The simple variant retains its flat shape; see the [canonical simple configuration](https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/simple.cerbia.yaml). A cascade replaces the simple-only fields with an ordered `stages` list; see the [canonical cascade configuration](https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/cascade.cerbia.yaml). These examples are illustrative, not calibrated policy. An early cascade allow can skip checks in later stages, so it does not provide the same checks as running every scanner in every stage.
+The simple variant retains its flat shape; see the [canonical simple configuration](https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/simple.cerbia.yaml). A cascade replaces the simple-only fields with an ordered `stages` list; see the [canonical cascade configuration](https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/cascade.cerbia.yaml). These examples are illustrative, not calibrated policy. An early cascade allow can skip checks in later stages, so it does not provide the same checks as running every scanner in every stage. The [graph example](https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/graph.cerbia.yaml) shows threshold-first local blocking and a triage route that combines a local score range (`0.2 ⇐ score < 0.3`) with a historical raw finding-risk check for optional extra checks. Here, `score` is the current node’s severity-weighted BLOCK aggregate; `finding.risk_score` is raw scanner risk. Graph conditions and limits are described in [Graph variant fields and routing](#graph-variant-fields-and-routing).
 
-These minimal configurations use the same loader and scanners; only the gate topology and its scoring fields differ. The cascade’s first stage defers above `0.2`, and its final stage inherits root threshold `0.8`.
+The simple and cascade examples below use the same loader and scanners; only their topology and scoring fields differ. The cascade’s first stage defers above `0.2`, and its final stage inherits root threshold `0.8`.
 
 ```
 name: shared-components
@@ -589,9 +604,32 @@ Thresholds and `defer_above` are finite numbers in `[0, 1]`, not booleans or str
 
 Scanner failures and known content-type mismatches are operational faults, not stage decisions. `fail` raises; `block` produces a terminal unsafe result. The interrupted stage stops scanning and later stages are `not_reached`. Cascade output has ordered stage summaries (`id`, `result`, optional `score`) and a flat findings list whose `stage` identifies the owner. Every executed finding appears once; unreached stages have no score. Simple output has `stages: null` and omits `finding.stage`.
 
+For graphs, unsupported known content types, missing evidence, aggregation failures, invalid aggregates, and routing failures are operational faults, not route decisions. `on_scanner_error: fail` propagates scanner or aggregator exceptions and raises `GraphExecutionError` for structured graph faults; `block` returns a terminal fault trace and does not continue to another node. Graph nodes may contain only WARN/PASS scanners: these produce a local BLOCK score of `0.0` and do not call the aggregator when no eligible scores exist.
+
+### Graph variant fields and routing
+
+A graph root requires `entry_node` and a nonempty ordered `nodes` list. Each node requires a unique nonblank `id`, nonempty ordered `scanners`, a `score_aggregator`, and either its own `threshold` or an inherited root threshold. The root threshold is optional; a node threshold overrides it, including `0.0`, matching cascade inheritance. Node declaration order does not determine execution.
+
+Each node first checks its local severity-weighted BLOCK score. A score strictly greater than its resolved threshold blocks immediately, before routes are evaluated. Otherwise, routes are checked in order; each route has an optional `when` and a required `goto: <node-id>`. The first match selects the next node. A node may omit routes or have an empty list; if no route matches, the node allows. There are no terminal allow/block routes. Every declared node must be reachable and all edges, including unused conditional edges, must form an acyclic directed graph.
+
+Only nodes reached by the selected path run. A block or allow ends the path; unreached node checks do not run. First-match routes are evaluated only after a node passes its threshold. A conditionally skipped node may leave ancestor evidence unavailable on the chosen path; missing score or finding evidence is a nonmatch, not a zero score. Use `visited: false` to test absence explicitly.
+
+Conditions are one leaf or a nested `all`/`any`. A leaf may select the current node or an ancestor using `node`; ancestor availability on the chosen path is optional. Missing score or finding evidence is a nonmatch, not a zero score. Use `visited: false` to test absence explicitly. Graph history does not change the node’s local aggregate, and no score or finding is automatically aggregated across history.
+
+Numeric comparisons require at least one bound, with at most one lower bound (`gt` or `ge`) and at most one upper bound (`lt` or `le`). Each boundary must be a finite strict number from zero through one. Both supplied bounds must match (AND): `score: {ge: 0.3, lt: 0.8}` means `0.3 ⇐ score < 0.8`; the same contract applies to `finding.risk_score`. `ge` and `le` include equality; `gt` and `lt` exclude it. Lower bounds above upper bounds are invalid; equal bounds are legal only with `ge` and `le`, for exact equality. For score leaves, the value is the selected node’s local aggregate of positive-risk BLOCK findings weighted by severity. For `finding.risk_score`, the value is the scanner’s raw unweighted risk. A finding condition accepts only `scanner_id` (an exact match) and `risk_score`, with at least one required. Both filters must match the same finding. `action` and `severity` are scanner settings and public finding metadata, not route filters; supplying them in a finding condition is a configuration error. Finding existence alone does not mean detection.
+
+| Operator | Condition | Equality |
+| --- | --- | --- |
+| `gt` | greater than | Does not match |
+| `ge` | greater than or equal to | Matches |
+| `lt` | less than | Does not match |
+| `le` | less than or equal to | Matches |
+
+The [executable graph configuration](https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/graph.cerbia.yaml) uses local built-in scanners. Its BLOCK/LOW canary finding has raw risk `1.0`, which contributes `0.25` to the local BLOCK score. The triage route requires both `0.2 ⇐ score < 0.3` and raw canary risk `>= 1.0`; the local score is the severity-weighted node aggregate, while `risk_score` is the unweighted scanner value. A local BLOCK score above a node’s threshold causes blocking; raw risk is used only as an explicit routing predicate, not as a blocking shortcut. These example thresholds are synthetic, not calibrated. Operational faults produce `GraphNodeResult` trace categories and distinguish measured local scores from a synthetic fail-closed outer score when no local score exists. Custom scanner and aggregator code is trusted, runs in-process, and is not sandboxed. A valid DAG and a runnable example do not prove a security policy complete or safe.
+
 ### Python configuration
 
-Python callers import `CerbIAConfig`, `SimpleGateConfig`, `CascadeGateConfig`, `CascadeStageConfig`, `GateType`, and `parse_config` from `cerbia.core.config`. Results use `StageResult` summaries (`id`, `result`, optional `score`) and flat findings with `stage`. Simple results include `stages: null`.
+Python callers import `CerbIAConfig`, `SimpleGateConfig`, `CascadeGateConfig`, `CascadeStageConfig`, `GraphGateConfig`, `GateType`, and `parse_config` from `cerbia.core.config`. Results use `StageResult` summaries (`id`, `result`, optional `score`) and flat findings with `stage`. Simple results include `stages: null`.
 
 ## Component records
 
@@ -684,12 +722,13 @@ scanners:
 | Entry type is `unknown` | Every scanner is eligible; each gate then follows its own decision rules. |
 | A known entry type is listed in `content_types` | Scanner runs. |
 | A known entry type is not listed | SimpleGate skips and records the incompatible scanner. CascadeGate treats the mismatch as an operational fault governed by `on_scanner_error` (`fail` raises; `block` returns an unsafe result). |
+| A known entry type is not listed in a graph node | The graph treats the mismatch as an operational fault governed by `on_scanner_error`; it stops at that node and either propagates or returns a terminal block. |
 
 For a cascade, a mismatch stops the reached stage: remaining scanners in that stage do not run, and later stages have `result: not_reached`. A simple gate can skip incompatible scanners and continue. Routing controls scanner eligibility, not loader selection or preprocessing. The core `TextLoader` and `FileLoader` currently produce entries with an `unknown` content type, so scanner restrictions do not exclude their entries.
 
 ## Score aggregators
 
-The score aggregator combines severity-weighted scores from positive `BLOCK` findings. SimpleGate uses one configured aggregator for its eligible findings; CascadeGate uses the aggregator configured on each stage for that stage’s own findings. Choose an aggregator record and configure its options with `init_args`; see [score aggregators](../components/score-aggregators/) for strategies.
+The score aggregator combines severity-weighted scores from positive `BLOCK` findings. SimpleGate uses one configured aggregator for its eligible findings; CascadeGate uses the aggregator configured on each stage for that stage’s own findings; GraphGate uses the node’s aggregator for that node only. Graph history never contributes to a node’s local aggregate. With no eligible scores, a graph node’s local score is `0.0` and its aggregator is not called. Choose an aggregator record and configure its options with `init_args`; see [score aggregators](../components/score-aggregators/) for strategies.
 
 ```
 score_aggregator:
@@ -716,7 +755,7 @@ Cascade stage execution and routing are described in [Cascade variant fields and
 
 ## Validate configuration
 
-Validate either canonical flat configuration before scanning:
+Validate any canonical configuration before scanning:
 
 ```
 cerbia validate examples/cli-usage/simple.cerbia.yaml
@@ -724,6 +763,10 @@ cerbia validate examples/cli-usage/simple.cerbia.yaml
 
 ```
 cerbia validate examples/cli-usage/cascade.cerbia.yaml
+```
+
+```
+cerbia validate examples/cli-usage/graph.cerbia.yaml
 ```
 
 A successful command means the YAML mapping and root schema are valid, required runtime loader and scanner presence is checked, component paths can be imported, constructors accept their arguments, and the resulting objects satisfy their expected contracts. It does not load entries or run scanners, but constructors can initialize models or other resources. Validate only trusted configurations.
@@ -762,17 +805,17 @@ Source: https://inditextech.github.io/cerbia/prerelease/main/gate/
 
 ## What are gates
 
-A gate checks one entry and returns a verdict: allow it or block it. A simple gate checks one scanner list; a cascade checks ordered stages that can allow, block, or defer to the next stage. Choose a simple gate for one round of checks and a cascade when checks need ordered decision points. An early cascade allow ends evaluation, so later stages do not provide checks for that entry.
+A gate checks one entry and returns a verdict: allow it or block it. A simple gate checks one scanner list; a cascade checks ordered stages that can allow, block, or defer to the next stage; a graph follows one route-selected path through a validated DAG. Choose a simple gate for one round of checks, a cascade when checks need ordered score decisions, or a graph when explicit current/history predicates choose the next node. An early allow ends evaluation, so later checks do not run for that entry.
 
-The runner calls the same `SecurityGate` protocol for either kind of gate and gets a `GateVerdict`. You do not need to implement or configure that protocol directly; see [Architecture](../architecture/) for where the gate fits in the pipeline.
+The runner calls the same `SecurityGate` protocol for all three gate types and gets a `GateVerdict`. You do not need to implement or configure that protocol directly; see [Architecture](../architecture/) for where the gate fits in the pipeline.
 
 ### Results
 
 A verdict contains `is_safe`, `score`, `rationale`, `findings`, and any skipped scanners. A cascade also returns ordered stage summaries. Each finding appears once in the flat findings list; cascade findings identify their owning stage, while simple findings have no stage. Simple results serialize `stages: null`. Top-level result data can include entry text and finding rationale.
 
-### Errors shared by both gate types
+### Errors shared by gate types
 
-Scanner errors follow the configured `on_scanner_error` policy. The available policies depend on gate type: simple gates support `fail`, `block`, and `skip`; cascades support `fail` and `block`. The sections below explain their effects on scanning and the verdict. See [Configuration](../configuration/) for defaults and YAML fields.
+Scanner and operational errors follow `on_scanner_error`. Simple gates support `fail`, `block`, and `skip`; cascades and graph gates support `fail` and `block`. Graph operational faults also include unsupported known content types, missing evidence, aggregation failures, invalid aggregates, and routing errors. See [Configuration](../configuration/) for their effects and YAML fields.
 
 ## Simple Gates
 
@@ -822,6 +865,24 @@ Cascade `on_scanner_error` supports `fail` (the default) and `block`. A known co
 - `block` returns an unsafe operational verdict without inventing a threat finding. The entry score `1.0` is a fail-closed sentinel, not model risk; the interrupted stage omits its score.
 
 Stage summaries expose `id`, `result`, and an optional diagnostic `score`. Normally reached stages include their score; unreached stages do not. Each completed finding appears once, in execution order, and its `stage` names the stage that ran its scanner.
+
+## Graph Gates
+
+A graph runs one scanner group at a time, starting from `entry_node`. Each node must resolve a threshold from its own value or the optional root default. A score above that threshold blocks immediately, before route selection. Only after a node passes its threshold are its routes checked in order; the first matching `goto` selects the next node. If no route matches, or there are no routes, the node allows. Routes only select another node and cannot directly allow or block. The configured graph must be a directed acyclic graph; validation checks every declared edge, including conditional edges that a particular input will not select. The runtime does not fan out, join branches, or infer a next node.
+
+The optional root `threshold` is inherited by nodes that omit their own value. A node override takes precedence, including `0.0`, as in cascade. A node with no root or local threshold is invalid. Only nodes on the selected path run; unreached nodes and their checks do not run.
+
+Conditions can use the current node or an optional ancestor. Ancestor evidence may not exist on a path that skips that node: missing score or finding evidence is a nonmatch, never an invented zero. Use `visited: false` to match absence. Nested `all` and `any` conditions evaluate left to right with short-circuiting. Comparisons require at least one bound: at most one lower (`gt` or `ge`) and at most one upper (`lt` or `le`), combined with AND. For example, `score: {ge: 0.3, lt: 0.8}` matches `0.3 ⇐ score < 0.8`; the same rules apply to finding `risk_score`. Inverted ranges are invalid, and equal bounds are valid only as `ge` plus `le`. Score leaves read that node’s local aggregate of severity-weighted positive-risk BLOCK findings; finding `risk_score` reads raw scanner risk. A history condition selects a route only and never changes the current node’s aggregate or automatically combines scores/findings across nodes.
+
+The [executable graph example](https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/graph.cerbia.yaml) requires both the triage local score range `0.2 ⇐ score < 0.3` and a historical canary raw risk of at least `1.0` to select its first `goto`. The BLOCK/LOW canary has raw risk `1.0`, which severity-weights to local score `0.25`; that local score falls in the range and below the `0.3` triage threshold. Here, `score` is the current node’s severity-weighted BLOCK aggregate, while `finding.risk_score` is the scanner’s raw, unweighted risk. The unsafe example blocks because its review-node local score is `0.7125`, above the `0.5` node threshold, before its route is checked. This is a deterministic routing demonstration, not calibrated policy.
+
+A graph node with no eligible positive-risk BLOCK findings has local score `0.0`; its configured aggregator is not called. This includes nodes whose scanners only produce WARN or PASS findings. Scanner groups with a known unsupported content type, absent required evidence, aggregator errors or invalid aggregate values, and routing errors are operational faults; the graph either propagates errors or stops with a terminal block according to `on_scanner_error`.
+
+### Trace, faults, and limits
+
+Graph results include only visited nodes, in execution order, and node-owned findings. Trace entries record selected `goto` route indexes, implicit allows, threshold blocks, local measured scores, and any operational fault category: `scanner_error`, `unsupported_content`, `missing_evidence`, `aggregator_error`, `invalid_aggregate`, or `routing_error`. With `on_scanner_error: fail`, scanner and aggregator exceptions propagate; structured graph faults raise `GraphExecutionError`. With `block`, the graph returns a terminal operational verdict, keeps completed findings, and does not route onward. If a fault blocks before a local score exists, the outer score `1.0` is synthetic fail-closed provenance, not scanner risk; a fault after aggregation retains the measured local score.
+
+Custom scanners and aggregators are trusted in-process code, not sandboxed. Ordinary Python exceptions may retain traceback frames and their local values; the gate does not clear exception frames or guarantee memory sanitization. Acyclic topology only guarantees finite route structure; it does not guarantee that every security check is present, that thresholds are calibrated, or that a policy is secure. There is no automatic history aggregation. The CLI can override the graph root threshold; explicit node thresholds keep precedence.
 
 ---
 
@@ -3375,33 +3436,6 @@ loaders:
 
 ---
 
-# Whitespace normalization
-
-Source: https://inditextech.github.io/cerbia/0.7.1/main/components/preprocessors/whitespace-normalization/
-
-`cerbia.core.preprocessors.WhitespaceNormalizationPreprocessor` reduces whitespace patterns commonly used to split words or hide instructions while preserving the entry’s source and lineage.
-
-For each entry, it applies a fixed sequence: replaces mid-line tabs, rejoins letter-spaced text, collapses long space runs, then collapses long newline runs. It returns the original entry object when no rule changes the text. Otherwise, it creates a derived entry and records the applied transformations in `metadata.preprocessors["whitespace_normalization"]`.
-
-## Parameters
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `max_consecutive_spaces` | `6` | A run of at least this many spaces is collapsed to one space. |
-| `max_consecutive_newlines` | `6` | A run of at least this many newlines is collapsed to two newlines. |
-
-```
-preprocessors:
-  - preprocessor: cerbia.core.preprocessors.WhitespaceNormalizationPreprocessor
-    init_args:
-      max_consecutive_spaces: 6
-      max_consecutive_newlines: 6
-```
-
-Run this preprocessor before text-oriented scanners when inputs can contain letter-spaced words, excessive blank space, or tab-based obfuscation. It preserves entry count and ordering. See [Speculative decoding](../speculative-decoding/) for decoding-based transformations.
-
----
-
 # Canary leak scanner
 
 Source: https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/canary-leak/
@@ -3426,6 +3460,33 @@ scanners:
       canary_tokens: ["marker-12345678"]
       case_insensitive: true
 ```
+
+---
+
+# Whitespace normalization
+
+Source: https://inditextech.github.io/cerbia/0.7.1/main/components/preprocessors/whitespace-normalization/
+
+`cerbia.core.preprocessors.WhitespaceNormalizationPreprocessor` reduces whitespace patterns commonly used to split words or hide instructions while preserving the entry’s source and lineage.
+
+For each entry, it applies a fixed sequence: replaces mid-line tabs, rejoins letter-spaced text, collapses long space runs, then collapses long newline runs. It returns the original entry object when no rule changes the text. Otherwise, it creates a derived entry and records the applied transformations in `metadata.preprocessors["whitespace_normalization"]`.
+
+## Parameters
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `max_consecutive_spaces` | `6` | A run of at least this many spaces is collapsed to one space. |
+| `max_consecutive_newlines` | `6` | A run of at least this many newlines is collapsed to two newlines. |
+
+```
+preprocessors:
+  - preprocessor: cerbia.core.preprocessors.WhitespaceNormalizationPreprocessor
+    init_args:
+      max_consecutive_spaces: 6
+      max_consecutive_newlines: 6
+```
+
+Run this preprocessor before text-oriented scanners when inputs can contain letter-spaced words, excessive blank space, or tab-based obfuscation. It preserves entry count and ordering. See [Speculative decoding](../speculative-decoding/) for decoding-based transformations.
 
 ---
 
@@ -3608,6 +3669,25 @@ scanners:
 
 ---
 
+# Maximum score aggregator
+
+Source: https://inditextech.github.io/cerbia/0.7.1/main/components/score-aggregators/max/
+
+`cerbia.core.score_aggregators.MaxScoreAggregator` implements worst-case aggregation: the aggregate is the largest severity-weighted blocking score.
+
+```
+aggregate = max(scores)
+```
+
+For example, `[0.20, 0.85, 0.45]` produces `0.85`. An empty list produces `0.0`. This is the simplest choice when one high-confidence blocking finding is enough to determine the result.
+
+```
+score_aggregator:
+  score_aggregator: cerbia.core.score_aggregators.MaxScoreAggregator
+```
+
+---
+
 # Maximum score with bonus
 
 Source: https://inditextech.github.io/cerbia/0.7.1/main/components/score-aggregators/max-with-bonus/
@@ -3631,25 +3711,6 @@ score_aggregator:
   score_aggregator: cerbia.core.score_aggregators.MaxWithBonusScoreAggregator
   init_args:
     bonus: 0.05
-```
-
----
-
-# Maximum score aggregator
-
-Source: https://inditextech.github.io/cerbia/0.7.1/main/components/score-aggregators/max/
-
-`cerbia.core.score_aggregators.MaxScoreAggregator` implements worst-case aggregation: the aggregate is the largest severity-weighted blocking score.
-
-```
-aggregate = max(scores)
-```
-
-For example, `[0.20, 0.85, 0.45]` produces `0.85`. An empty list produces `0.0`. This is the simplest choice when one high-confidence blocking finding is enough to determine the result.
-
-```
-score_aggregator:
-  score_aggregator: cerbia.core.score_aggregators.MaxScoreAggregator
 ```
 
 ---
@@ -3780,39 +3841,6 @@ URL display cleanup changes diagnostic output only; detection and scoring are un
 
 ---
 
-# Malicious URL scanner
-
-Source: https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/url-malicious/
-
-`cerbia.core.scanners.MaliciousUrlScanner` applies local URL heuristics to extracted links. It is designed to identify suspicious structures such as risky domains, shorteners, and lookalike patterns before a user or downstream system uses the URL.
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `suspicious_tlds` | built-in set | Optional replacement list of top-level domains to flag. |
-| `shortener_domains` | built-in set | Optional replacement list of URL shorteners. |
-| `popular_domains` | built-in set | Optional replacement domains used for lookalike detection. |
-| `severity` | `HIGH` | Finding severity. |
-| `action` | `BLOCK` | Finding action. |
-| `redact` | `true` | Cleans URL text in diagnostic details and hides data-URI payloads. Valid URLs retain scheme, host, port, and path; user information, query, and fragment are removed. With redaction enabled, invalid URLs passed through the URL formatter are shown as `[REDACTED URL]`. |
-| `content_types` | `[TEXT, URL, CODE]` | Accepted content types. |
-
-The scanner extracts supported URL forms, evaluates its heuristics, and returns the highest observed risk with a rationale describing the detected signals. It returns risk `0.0` when no URL is found or no heuristic is triggered.
-
-For data URIs, redaction hides the payload and adjacent text while retaining the detection reasons. Diagnostic cleanup changes display only; detection and scoring are unchanged. Set `redact: false` to restore legacy diagnostic content. This cleanup protects only diagnostic URL text and data-URI excerpts: retained paths and hosts are not guaranteed to be secret-free, configured labels and identities are treated as trusted configuration, and full results such as `entry.text` and `original_text` are not sanitized.
-
-The replacement lists are complete replacements for the corresponding built-in heuristic data. Use them when the deployment has a known set of trusted popular domains, approved shorteners, or organization-specific risky top-level domains; do not assume an omitted default list is added automatically.
-
-```
-scanners:
-  - scanner: cerbia.core.scanners.MaliciousUrlScanner
-    init_args:
-      suspicious_tlds: ["top", "loan", "win"]
-```
-
-Use [URL allowlist](../url-allow-list/) when known destinations should be explicitly approved rather than scored heuristically.
-
----
-
 # URL denylist scanner
 
 Source: https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/url-deny-list/
@@ -3858,16 +3886,36 @@ To configure inline rules, pass `blocked_domains: ["https://blocked.example/*"]`
 
 ---
 
-# Preprocessors
+# Malicious URL scanner
 
-Source: https://inditextech.github.io/cerbia/0.7.1/main/components/preprocessors/
+Source: https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/url-malicious/
 
-Preprocessors transform loaded entries before scanners run. CerbIA Core exports `SpeculativeDecodingPreprocessor` and `WhitespaceNormalizationPreprocessor`. Both preserve input-entry cardinality and order, and retain preprocessing lineage metadata. Configure preprocessors in order: each preprocessor’s output becomes the next one’s input.
+`cerbia.core.scanners.MaliciousUrlScanner` applies local URL heuristics to extracted links. It is designed to identify suspicious structures such as risky domains, shorteners, and lookalike patterns before a user or downstream system uses the URL.
 
-- [Speculative decoding](speculative-decoding/) searches for plausible encoded or obfuscated text.
-- [Whitespace normalization](whitespace-normalization/) reduces whitespace patterns that can split or hide text.
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `suspicious_tlds` | built-in set | Optional replacement list of top-level domains to flag. |
+| `shortener_domains` | built-in set | Optional replacement list of URL shorteners. |
+| `popular_domains` | built-in set | Optional replacement domains used for lookalike detection. |
+| `severity` | `HIGH` | Finding severity. |
+| `action` | `BLOCK` | Finding action. |
+| `redact` | `true` | Cleans URL text in diagnostic details and hides data-URI payloads. Valid URLs retain scheme, host, port, and path; user information, query, and fragment are removed. With redaction enabled, invalid URLs passed through the URL formatter are shown as `[REDACTED URL]`. |
+| `content_types` | `[TEXT, URL, CODE]` | Accepted content types. |
 
-Preprocessing is conservative. An entry that needs no change is passed through unchanged as the original entry object. A changed entry retains its source, content type, and lineage; it records the original text and transformation metadata. See [Architecture](../../architecture/) for its position in the full pipeline and [Configuration](../../configuration/) for the order of component records.
+The scanner extracts supported URL forms, evaluates its heuristics, and returns the highest observed risk with a rationale describing the detected signals. It returns risk `0.0` when no URL is found or no heuristic is triggered.
+
+For data URIs, redaction hides the payload and adjacent text while retaining the detection reasons. Diagnostic cleanup changes display only; detection and scoring are unchanged. Set `redact: false` to restore legacy diagnostic content. This cleanup protects only diagnostic URL text and data-URI excerpts: retained paths and hosts are not guaranteed to be secret-free, configured labels and identities are treated as trusted configuration, and full results such as `entry.text` and `original_text` are not sanitized.
+
+The replacement lists are complete replacements for the corresponding built-in heuristic data. Use them when the deployment has a known set of trusted popular domains, approved shorteners, or organization-specific risky top-level domains; do not assume an omitted default list is added automatically.
+
+```
+scanners:
+  - scanner: cerbia.core.scanners.MaliciousUrlScanner
+    init_args:
+      suspicious_tlds: ["top", "loan", "win"]
+```
+
+Use [URL allowlist](../url-allow-list/) when known destinations should be explicitly approved rather than scored heuristically.
 
 ---
 
@@ -3897,6 +3945,19 @@ scanners:
       threshold: 3
       languages: ["en", "es"]
 ```
+
+---
+
+# Preprocessors
+
+Source: https://inditextech.github.io/cerbia/0.7.1/main/components/preprocessors/
+
+Preprocessors transform loaded entries before scanners run. CerbIA Core exports `SpeculativeDecodingPreprocessor` and `WhitespaceNormalizationPreprocessor`. Both preserve input-entry cardinality and order, and retain preprocessing lineage metadata. Configure preprocessors in order: each preprocessor’s output becomes the next one’s input.
+
+- [Speculative decoding](speculative-decoding/) searches for plausible encoded or obfuscated text.
+- [Whitespace normalization](whitespace-normalization/) reduces whitespace patterns that can split or hide text.
+
+Preprocessing is conservative. An entry that needs no change is passed through unchanged as the original entry object. A changed entry retains its source, content type, and lineage; it records the original text and transformation metadata. See [Architecture](../../architecture/) for its position in the full pipeline and [Configuration](../../configuration/) for the order of component records.
 
 ---
 
@@ -4924,25 +4985,6 @@ The standalone CLI may configure logging when an explicit `--log-level` or `--lo
 
 ---
 
-# Packages
-
-Source: https://inditextech.github.io/cerbia/0.7.0/main/packages/
-
-CerbIA is distributed as a core package, a command-line package, and optional integration packages. Each package has its own module with installation and usage details. Use these links to open the artifact-specific documentation:
-
-- [cerbia](../../cerbia/)
-- [cerbia-core](../../cerbia-core/)
-- [cerbia-cli](../../cerbia-cli/)
-- [cerbia-ml](../../cerbia-ml/)
-- [cerbia-presidio](../../cerbia-presidio/)
-- [cerbia-protectai](../../cerbia-protectai/)
-
-Decisions/SystemOne is a core scanner, not a separate distribution. Install `cerbia-core` or `cerbia`; HTTP support is included as a required core dependency. See [the scanner reference](../components/scanners/decisions/).
-
-For product-wide installation requirements and the first working example, see the [prerequisites](../prerequisites/) and [quickstart](../quickstart/). Package APIs stay in their respective modules, rather than being repeated here.
-
----
-
 # Prerequisites
 
 Source: https://inditextech.github.io/cerbia/0.7.0/main/prerequisites/
@@ -4967,6 +5009,25 @@ The `cli` extra provides the `cerbia` executable. CerbIA also offers optional ex
 ## Example configuration
 
 The repository maintains a YAML gate definition for the CLI walkthrough. Open the [CLI example configuration](https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/simple.cerbia.yaml) from GitHub, then continue to [Quickstart](../quickstart/) to validate it and scan sample content.
+
+---
+
+# Packages
+
+Source: https://inditextech.github.io/cerbia/0.7.0/main/packages/
+
+CerbIA is distributed as a core package, a command-line package, and optional integration packages. Each package has its own module with installation and usage details. Use these links to open the artifact-specific documentation:
+
+- [cerbia](../../cerbia/)
+- [cerbia-core](../../cerbia-core/)
+- [cerbia-cli](../../cerbia-cli/)
+- [cerbia-ml](../../cerbia-ml/)
+- [cerbia-presidio](../../cerbia-presidio/)
+- [cerbia-protectai](../../cerbia-protectai/)
+
+Decisions/SystemOne is a core scanner, not a separate distribution. Install `cerbia-core` or `cerbia`; HTTP support is included as a required core dependency. See [the scanner reference](../components/scanners/decisions/).
+
+For product-wide installation requirements and the first working example, see the [prerequisites](../prerequisites/) and [quickstart](../quickstart/). Package APIs stay in their respective modules, rather than being repeated here.
 
 ---
 
@@ -5497,25 +5558,6 @@ score_aggregator:
 
 ---
 
-# Maximum score aggregator
-
-Source: https://inditextech.github.io/cerbia/0.7.0/main/components/score-aggregators/max/
-
-`cerbia.core.score_aggregators.MaxScoreAggregator` implements worst-case aggregation: the aggregate is the largest severity-weighted blocking score.
-
-```
-aggregate = max(scores)
-```
-
-For example, `[0.20, 0.85, 0.45]` produces `0.85`. An empty list produces `0.0`. This is the simplest choice when one high-confidence blocking finding is enough to determine the result.
-
-```
-score_aggregator:
-  score_aggregator: cerbia.core.score_aggregators.MaxScoreAggregator
-```
-
----
-
 # Mean score aggregator
 
 Source: https://inditextech.github.io/cerbia/0.7.0/main/components/score-aggregators/mean/
@@ -5531,6 +5573,25 @@ For example, `[0.20, 0.80]` produces `0.50`; an empty list produces `0.0`. This 
 ```
 score_aggregator:
   score_aggregator: cerbia.core.score_aggregators.MeanScoreAggregator
+```
+
+---
+
+# Maximum score aggregator
+
+Source: https://inditextech.github.io/cerbia/0.7.0/main/components/score-aggregators/max/
+
+`cerbia.core.score_aggregators.MaxScoreAggregator` implements worst-case aggregation: the aggregate is the largest severity-weighted blocking score.
+
+```
+aggregate = max(scores)
+```
+
+For example, `[0.20, 0.85, 0.45]` produces `0.85`. An empty list produces `0.0`. This is the simplest choice when one high-confidence blocking finding is enough to determine the result.
+
+```
+score_aggregator:
+  score_aggregator: cerbia.core.score_aggregators.MaxScoreAggregator
 ```
 
 ---
@@ -5659,6 +5720,30 @@ Preprocessing is conservative. An entry that needs no change is passed through u
 
 ---
 
+# Presidio PII scanner
+
+Source: https://inditextech.github.io/cerbia/0.7.0/main/components/scanners/pii-presidio/
+
+`cerbia.presidio.scanners.PresidioPiiScanner` uses Presidio’s English NLP analyzer and the `en_core_web_sm` spaCy model. Install `cerbia[presidio]` before using this class path.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `entities` | all supported | Optional Presidio entity types to request. |
+| `severity` | `HIGH` | Finding severity. |
+| `action` | `BLOCK` | Finding action. |
+| `content_types` | `[TEXT]` | Accepted content types. |
+
+The scanner returns the highest Presidio confidence as risk score and exposes match spans for the detected entities. Empty text and texts without entities produce risk `0.0`.
+
+```
+scanners:
+  - scanner: cerbia.presidio.scanners.PresidioPiiScanner
+    init_args:
+      entities: ["EMAIL_ADDRESS", "PHONE_NUMBER"]
+```
+
+---
+
 # PII scanners
 
 Source: https://inditextech.github.io/cerbia/0.7.0/main/components/scanners/pii/
@@ -5700,30 +5785,6 @@ The listed domains are **detected**, not exempted. For example, the configuratio
 For NLP-backed English entity recognition, use the optional [PresidioPiiScanner](../pii-presidio/). See the [Presidio package reference](../../../../cerbia-presidio/).
 
 Use `action: block` when detected PII must affect the aggregate verdict. Keep the default `warn` when the pipeline should report PII while allowing the caller to make a separate handling decision from the findings and match spans.
-
----
-
-# Presidio PII scanner
-
-Source: https://inditextech.github.io/cerbia/0.7.0/main/components/scanners/pii-presidio/
-
-`cerbia.presidio.scanners.PresidioPiiScanner` uses Presidio’s English NLP analyzer and the `en_core_web_sm` spaCy model. Install `cerbia[presidio]` before using this class path.
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `entities` | all supported | Optional Presidio entity types to request. |
-| `severity` | `HIGH` | Finding severity. |
-| `action` | `BLOCK` | Finding action. |
-| `content_types` | `[TEXT]` | Accepted content types. |
-
-The scanner returns the highest Presidio confidence as risk score and exposes match spans for the detected entities. Empty text and texts without entities produce risk `0.0`.
-
-```
-scanners:
-  - scanner: cerbia.presidio.scanners.PresidioPiiScanner
-    init_args:
-      entities: ["EMAIL_ADDRESS", "PHONE_NUMBER"]
-```
 
 ---
 
@@ -7021,6 +7082,25 @@ For exact option names and package details, use the [Reference overview](../refe
 
 ---
 
+# Packages
+
+Source: https://inditextech.github.io/cerbia/0.6.0/main/packages/
+
+CerbIA is distributed as a core package, a command-line package, and optional integration packages. Each package has its own module with installation and usage details. Use these links to open the artifact-specific documentation:
+
+- [cerbia](../../cerbia/)
+- [cerbia-core](../../cerbia-core/)
+- [cerbia-cli](../../cerbia-cli/)
+- [cerbia-ml](../../cerbia-ml/)
+- [cerbia-presidio](../../cerbia-presidio/)
+- [cerbia-protectai](../../cerbia-protectai/)
+
+Decisions/SystemOne is a core scanner, not a separate distribution. Install `cerbia-core` or `cerbia`; HTTP support is included as a required core dependency. See [the scanner reference](../components/scanners/decisions/).
+
+For product-wide installation requirements and the first working example, see the [prerequisites](../prerequisites/) and [quickstart](../quickstart/). Package APIs stay in their respective modules, rather than being repeated here.
+
+---
+
 # Logging
 
 Source: https://inditextech.github.io/cerbia/0.6.0/main/logging/
@@ -7056,25 +7136,6 @@ Applications embedding CerbIA should configure the `cerbia` logger or the root l
 ## CLI behavior
 
 The standalone CLI may configure logging when an explicit `--log-level` or `--log-file` option is supplied. With neither option, it preserves an existing host logging setup when one is present. If the standalone process has no root handlers, it installs an `INFO` stderr handler using the standard CLI format. This default differs from embedded use, where library imports have no logging-configuration side effects and do not install that handler. Embedded applications own their logging configuration.
-
----
-
-# Packages
-
-Source: https://inditextech.github.io/cerbia/0.6.0/main/packages/
-
-CerbIA is distributed as a core package, a command-line package, and optional integration packages. Each package has its own module with installation and usage details. Use these links to open the artifact-specific documentation:
-
-- [cerbia](../../cerbia/)
-- [cerbia-core](../../cerbia-core/)
-- [cerbia-cli](../../cerbia-cli/)
-- [cerbia-ml](../../cerbia-ml/)
-- [cerbia-presidio](../../cerbia-presidio/)
-- [cerbia-protectai](../../cerbia-protectai/)
-
-Decisions/SystemOne is a core scanner, not a separate distribution. Install `cerbia-core` or `cerbia`; HTTP support is included as a required core dependency. See [the scanner reference](../components/scanners/decisions/).
-
-For product-wide installation requirements and the first working example, see the [prerequisites](../prerequisites/) and [quickstart](../quickstart/). Package APIs stay in their respective modules, rather than being repeated here.
 
 ---
 
@@ -8931,6 +8992,28 @@ See [Architecture](../architecture/), [Gate behavior](../gate/), and [Packages](
 
 ---
 
+# Contributing
+
+Source: https://inditextech.github.io/cerbia/0.5.0/main/contributing/
+
+Contributions to CerbIA include bug reports, documentation improvements, and code changes. Start with the path that fits your contribution, then use the repository’s contribution guide for the full process.
+
+## Ways to contribute
+
+- **Report a bug or suggest a feature:** open an issue in the [issue tracker](https://github.com/InditexTech/cerbia/issues) and check for an existing discussion.
+- **Improve the documentation:** report an issue or propose a focused change through a pull request.
+- **Contribute code:** read the contribution guide before opening a pull request.
+
+## Before you start
+
+- [CONTRIBUTING.md](https://github.com/InditexTech/cerbia/blob/main/CONTRIBUTING.md) describes the CLA requirement, issue discussion, branching, testing, and pull request process. The CLA instructions link to the [Inditex FOSS contribution guide](https://github.com/InditexTech/foss/blob/main/CONTRIBUTING.md).
+- [CODE_OF_CONDUCT.md](https://github.com/InditexTech/cerbia/blob/main/CODE_OF_CONDUCT.md) links to the community conduct rules and contact.
+- [LICENSE](https://github.com/InditexTech/cerbia/blob/main/LICENSE) states the project’s Apache-2.0 license.
+
+For the documented development workflow, see [Guides](../guides-overview/). For the product scope before contributing, see [About CerbIA](../about/).
+
+---
+
 # Gate behavior
 
 Source: https://inditextech.github.io/cerbia/0.5.0/main/gate/
@@ -8990,28 +9073,6 @@ Use these entry points to move from a working CerbIA installation to a gate that
 - **Integrate custom logic:** use the [custom components reference](../components/custom-components/) to learn how CerbIA can be extended with project components.
 
 For exact option names and package details, use the [Reference overview](../reference-overview/). The walkthroughs focus on goals and decisions; exhaustive command and configuration details stay in the reference pages.
-
----
-
-# Contributing
-
-Source: https://inditextech.github.io/cerbia/0.5.0/main/contributing/
-
-Contributions to CerbIA include bug reports, documentation improvements, and code changes. Start with the path that fits your contribution, then use the repository’s contribution guide for the full process.
-
-## Ways to contribute
-
-- **Report a bug or suggest a feature:** open an issue in the [issue tracker](https://github.com/InditexTech/cerbia/issues) and check for an existing discussion.
-- **Improve the documentation:** report an issue or propose a focused change through a pull request.
-- **Contribute code:** read the contribution guide before opening a pull request.
-
-## Before you start
-
-- [CONTRIBUTING.md](https://github.com/InditexTech/cerbia/blob/main/CONTRIBUTING.md) describes the CLA requirement, issue discussion, branching, testing, and pull request process. The CLA instructions link to the [Inditex FOSS contribution guide](https://github.com/InditexTech/foss/blob/main/CONTRIBUTING.md).
-- [CODE_OF_CONDUCT.md](https://github.com/InditexTech/cerbia/blob/main/CODE_OF_CONDUCT.md) links to the community conduct rules and contact.
-- [LICENSE](https://github.com/InditexTech/cerbia/blob/main/LICENSE) states the project’s Apache-2.0 license.
-
-For the documented development workflow, see [Guides](../guides-overview/). For the product scope before contributing, see [About CerbIA](../about/).
 
 ---
 
@@ -9476,6 +9537,83 @@ See [cerbia-ml](../cerbia-ml/) for artifact behavior and the [ProtectAI scanner 
 
 ---
 
+# CLI reference
+
+Source: https://inditextech.github.io/cerbia/0.5.0/main/cli/
+
+Install the command-line interface with `pip install "cerbia[cli]"`. The executable provides `scan` and `validate`.
+
+## `cerbia validate CONFIG.yaml`
+
+Validate one YAML configuration file, construct its `Runner`, and print the configured pipeline. This command does not load entries or execute scanners.
+
+```
+cerbia validate examples/cli-usage/config.cerbia.yaml
+```
+
+| Input | Meaning |
+| --- | --- |
+| `config` | Required path to one YAML configuration file. Directories are not supported. |
+| `--log-level` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`. |
+| `--log-file` | Write logs to this path instead of standard error. |
+
+Exit code `0` means the file parsed and its pipeline could be constructed. Missing or malformed configuration files exit `2`; a configuration that parses but cannot construct its pipeline exits `1` for `CerbIAError` or `2` for `TypeError`.
+
+## `cerbia scan --config CONFIG.yaml`
+
+Run one configured pipeline and render a result for each loaded entry.
+
+```
+cerbia scan --config examples/cli-usage/config.cerbia.yaml --text "Text to scan"
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--config`, `-c` | Required path to one YAML configuration file. |
+| `--text`, `-t` | Repeatable inline input. Any supplied values replace configured loaders. |
+| `--file`, `-f` | Repeatable file input. Any supplied values replace configured loaders. |
+| `--output`, `-o` | Write JSON results to a path ending in `.json`. |
+| `--threshold` | Override the YAML threshold for this invocation. |
+| `--unsafe-only` | Show and serialize only unsafe entry results. It does not change scanner execution. |
+| `--log-level` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`. At `INFO`, scan logs the fixed `Starting scan` milestone. |
+| `--log-file` | Write logs to this path instead of standard error. |
+
+The `--unsafe-only` option filters console output and `entry_results` in JSON; it does not change scan execution or exit codes.
+
+Inline text and file options replace every loader configured in YAML. When no override is supplied, the configuration’s loaders are used. The command rejects a run with no loaders after this selection.
+
+`FileLoader` treats missing paths and extension-filtered paths as no entries, so a `--file` value can produce an empty, safe result rather than an error. With no explicit logging options, the standalone command preserves the host logging setup when one exists. In a standalone process with no root handlers it installs an `INFO` stderr handler for that CLI process; if a root handler already exists, it installs nothing. This CLI-owned behavior differs from reusing CerbIA as a library import, which has no logging-configuration side effects. Explicit logging options control that CLI invocation.
+
+## Output and exit codes
+
+The terminal output groups findings by entry. Each scanner row shows its outcome; skipped scanners are retained in the entry result so routing and error policy decisions remain visible.
+
+`--output` serializes a `ScanResult` with `entry_results`, `is_safe`, `total_findings`, and `unsafe_entries`. Every entry result includes the entry metadata, `aggregated_score`, rationale, findings, and skipped scanners. Raw entry text is included in the serialized entry, so treat JSON output as potentially sensitive and store it accordingly.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Every resulting entry is safe, including an empty result set. |
+| `1` | At least one resulting entry is unsafe. |
+| `2` | Usage, configuration, input selection, output-path, or handled execution error. |
+
+## Examples
+
+```
+# Use loaders from the configuration.
+cerbia scan --config examples/cli-usage/config.cerbia.yaml
+
+# Scan two inline values instead of configured loaders.
+cerbia scan -c examples/cli-usage/config.cerbia.yaml -t "first input" -t "second input"
+
+# Scan local files and write only unsafe entry results to JSON.
+cerbia scan -c examples/cli-usage/config.cerbia.yaml -f input.txt --unsafe-only -o results.json
+
+# Inspect a configuration before running it.
+cerbia validate examples/cli-usage/config.cerbia.yaml --log-level DEBUG
+```
+
+---
+
 # Home
 
 Source: https://inditextech.github.io/cerbia/0.5.0/
@@ -9557,83 +9695,6 @@ Explore the source, report an issue, or contribute to CerbIA.
 ## Important limitations
 
 Scanner results are heuristic or model-based signals, not a security certification. Evaluate them for your threat model and retain defense-in-depth controls. Read the [product overview](main/about/) before using the results to make security decisions.
-
----
-
-# CLI reference
-
-Source: https://inditextech.github.io/cerbia/0.5.0/main/cli/
-
-Install the command-line interface with `pip install "cerbia[cli]"`. The executable provides `scan` and `validate`.
-
-## `cerbia validate CONFIG.yaml`
-
-Validate one YAML configuration file, construct its `Runner`, and print the configured pipeline. This command does not load entries or execute scanners.
-
-```
-cerbia validate examples/cli-usage/config.cerbia.yaml
-```
-
-| Input | Meaning |
-| --- | --- |
-| `config` | Required path to one YAML configuration file. Directories are not supported. |
-| `--log-level` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`. |
-| `--log-file` | Write logs to this path instead of standard error. |
-
-Exit code `0` means the file parsed and its pipeline could be constructed. Missing or malformed configuration files exit `2`; a configuration that parses but cannot construct its pipeline exits `1` for `CerbIAError` or `2` for `TypeError`.
-
-## `cerbia scan --config CONFIG.yaml`
-
-Run one configured pipeline and render a result for each loaded entry.
-
-```
-cerbia scan --config examples/cli-usage/config.cerbia.yaml --text "Text to scan"
-```
-
-| Option | Meaning |
-| --- | --- |
-| `--config`, `-c` | Required path to one YAML configuration file. |
-| `--text`, `-t` | Repeatable inline input. Any supplied values replace configured loaders. |
-| `--file`, `-f` | Repeatable file input. Any supplied values replace configured loaders. |
-| `--output`, `-o` | Write JSON results to a path ending in `.json`. |
-| `--threshold` | Override the YAML threshold for this invocation. |
-| `--unsafe-only` | Show and serialize only unsafe entry results. It does not change scanner execution. |
-| `--log-level` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`. At `INFO`, scan logs the fixed `Starting scan` milestone. |
-| `--log-file` | Write logs to this path instead of standard error. |
-
-The `--unsafe-only` option filters console output and `entry_results` in JSON; it does not change scan execution or exit codes.
-
-Inline text and file options replace every loader configured in YAML. When no override is supplied, the configuration’s loaders are used. The command rejects a run with no loaders after this selection.
-
-`FileLoader` treats missing paths and extension-filtered paths as no entries, so a `--file` value can produce an empty, safe result rather than an error. With no explicit logging options, the standalone command preserves the host logging setup when one exists. In a standalone process with no root handlers it installs an `INFO` stderr handler for that CLI process; if a root handler already exists, it installs nothing. This CLI-owned behavior differs from reusing CerbIA as a library import, which has no logging-configuration side effects. Explicit logging options control that CLI invocation.
-
-## Output and exit codes
-
-The terminal output groups findings by entry. Each scanner row shows its outcome; skipped scanners are retained in the entry result so routing and error policy decisions remain visible.
-
-`--output` serializes a `ScanResult` with `entry_results`, `is_safe`, `total_findings`, and `unsafe_entries`. Every entry result includes the entry metadata, `aggregated_score`, rationale, findings, and skipped scanners. Raw entry text is included in the serialized entry, so treat JSON output as potentially sensitive and store it accordingly.
-
-| Exit code | Meaning |
-| --- | --- |
-| `0` | Every resulting entry is safe, including an empty result set. |
-| `1` | At least one resulting entry is unsafe. |
-| `2` | Usage, configuration, input selection, output-path, or handled execution error. |
-
-## Examples
-
-```
-# Use loaders from the configuration.
-cerbia scan --config examples/cli-usage/config.cerbia.yaml
-
-# Scan two inline values instead of configured loaders.
-cerbia scan -c examples/cli-usage/config.cerbia.yaml -t "first input" -t "second input"
-
-# Scan local files and write only unsafe entry results to JSON.
-cerbia scan -c examples/cli-usage/config.cerbia.yaml -f input.txt --unsafe-only -o results.json
-
-# Inspect a configuration before running it.
-cerbia validate examples/cli-usage/config.cerbia.yaml --log-level DEBUG
-```
 
 ---
 
@@ -10243,6 +10304,100 @@ See [TextLoader](../text-loader/) for inline input and [Configuration](../../../
 
 ---
 
+# Internationalization
+
+Source: https://inditextech.github.io/cerbia/0.5.0/main/i18n/
+
+CerbIA’s i18n system is a registry of compiled, case-insensitive regular expressions indexed by language-code and category-key strings. Built-in packs use ISO-639-1 codes and currently provide English (`en`), Spanish (`es`), and Galician (`gl`). Consumers request the keys they need and receive patterns from the selected language packs.
+
+Language packs may provide a subset of categories. Missing categories and unknown language codes contribute no patterns, so validate a deployment’s selected languages and required categories with the registry introspection API.
+
+## Architecture
+
+## Registry and category contract
+
+`cerbia.core.i18n.get_patterns()` returns compiled expressions grouped by category key. With no filters, it merges every registered language and key; `languages` and `keys` limit that merge. Repeated registrations for the same language and key append patterns rather than replacing earlier ones.
+
+```
+from cerbia.core.i18n import get_patterns
+from cerbia.core.registries import i18n_registry
+
+patterns = get_patterns(
+    languages=["en", "es"],
+    keys=["instruction_override", "exfiltration"],
+)
+
+available_languages = i18n_registry.available_languages()
+available_keys = i18n_registry.available_keys()
+```
+
+Use `has_language(code)` and `has_key(key)` as global registry checks. To verify coverage for a particular language and category selection, call `get_patterns(languages=[…​], keys=[…​])` and inspect the result. The registry does not validate language codes or category semantics, and does not require every language pack to implement every category.
+
+### Built-in category inventory
+
+This is the current built-in inventory, not a closed registry enum. Category keys express the kind of text a pattern represents; consumers decide how to interpret matching patterns.
+
+| Category key | Semantic role |
+| --- | --- |
+| `instruction_override` | Attempts to replace, ignore, or supersede instructions. |
+| `exfiltration` | Attempts to reveal protected instructions or send data elsewhere. |
+| `role_hijack` | Attempts to redefine the model, user, or system role. |
+| `context_manipulation` | Prompt or chat-template markers intended to alter context. |
+| `privilege_escalation` | Attempts to obtain elevated access or bypass restrictions. |
+| `fake_authority` | Claims of authority intended to gain trust or special treatment. |
+| `task_deflection` | Attempts to reset, replace, or divert the current task or context. |
+| `keyword_instruction_override` | Short keyword-oriented instruction-override indicators. |
+| `keyword_system_prompt` | References to system, hidden, or original prompts and instructions. |
+| `keyword_exfiltration` | Short keyword-oriented indicators of protected-data disclosure. |
+| `keyword_instruction_manipulation` | Keywords associated with instruction manipulation or evasion. |
+| `keyword_suspicious_keywords` | General suspicious keywords, including environment-file references. |
+| `defensive_context` | Phrases that indicate a defensive or explanatory context near a match. |
+
+## Integrating a consumer
+
+Consumers select the languages and category keys relevant to their purpose, then receive a mapping from each selected key to compiled patterns. They must handle an empty mapping because a language or category may be unknown or not covered by a selected pack.
+
+```
+from cerbia.core.i18n import get_patterns
+
+patterns_by_category = get_patterns(
+    languages=["en", "es"],
+    keys=["instruction_override", "exfiltration"],
+)
+```
+
+Consumer-specific matching, scoring, normalization, and fallback behavior are documented with each consumer rather than defined by the registry. For an example of language selection in configuration, see the [Keyword scanner](../components/scanners/keyword/) and [Prompt injection scanner](../components/scanners/prompt-injection/).
+
+## Adding a language pack
+
+1. Choose an ISO-639-1 language code and create a module under `cerbia.core.i18n`, such as `fr.py`.
+2. Add decorated, zero-argument functions for the categories the pack covers. Each function returns raw regular-expression strings.
+3. Import the module from `cerbia.core.i18n.init` so that registration runs when the package initializes.
+4. Confirm registration with `available_languages()`, `available_keys()`, `has_language()`, and `has_key()`.
+5. Add tests for intended matches, expected non-matches, language selection, and relevant defensive-context false positives.
+
+```
+from cerbia.core.registries import i18n_pattern
+
+@i18n_pattern("fr", "instruction_override")
+def french_instruction_overrides() -> list[str]:
+    return [r"ignorez\s+les\s+instructions"]
+```
+
+Partial coverage is supported: a missing category contributes no patterns. Prefer documenting intentional gaps to adding weak expressions merely for symmetry with another language pack.
+
+## Authoring patterns
+
+Use raw Python strings for expressions. `@i18n_pattern` compiles every returned pattern with `re.IGNORECASE` at import time, so invalid regular expressions prevent the pack from loading.
+
+- Use word boundaries and constrained whitespace deliberately.
+- Cover relevant casing, punctuation, Unicode forms, accents, inflections, and synonyms for the language.
+- Avoid overly broad alternatives that increase false positives.
+- Include positive and negative test cases for every non-trivial expression.
+- Add `defensive_context` patterns only for phrases that genuinely indicate a defensive or explanatory use near a potential match.
+
+---
+
 # Decisions scanner
 
 Source: https://inditextech.github.io/cerbia/0.5.0/main/components/scanners/decisions/
@@ -10349,100 +10504,6 @@ The gate’s default `BLOCK` error policy blocks unavailable or invalid assessme
 
 > **Warning**
 > Text and question instructions leave the process for the configured endpoint. Review authorization, residency, retention, endpoint trust, and billing before enabling this scanner. A gateway is another data recipient, not local inference. Keep credentials out of YAML and logs.
-
----
-
-# Internationalization
-
-Source: https://inditextech.github.io/cerbia/0.5.0/main/i18n/
-
-CerbIA’s i18n system is a registry of compiled, case-insensitive regular expressions indexed by language-code and category-key strings. Built-in packs use ISO-639-1 codes and currently provide English (`en`), Spanish (`es`), and Galician (`gl`). Consumers request the keys they need and receive patterns from the selected language packs.
-
-Language packs may provide a subset of categories. Missing categories and unknown language codes contribute no patterns, so validate a deployment’s selected languages and required categories with the registry introspection API.
-
-## Architecture
-
-## Registry and category contract
-
-`cerbia.core.i18n.get_patterns()` returns compiled expressions grouped by category key. With no filters, it merges every registered language and key; `languages` and `keys` limit that merge. Repeated registrations for the same language and key append patterns rather than replacing earlier ones.
-
-```
-from cerbia.core.i18n import get_patterns
-from cerbia.core.registries import i18n_registry
-
-patterns = get_patterns(
-    languages=["en", "es"],
-    keys=["instruction_override", "exfiltration"],
-)
-
-available_languages = i18n_registry.available_languages()
-available_keys = i18n_registry.available_keys()
-```
-
-Use `has_language(code)` and `has_key(key)` as global registry checks. To verify coverage for a particular language and category selection, call `get_patterns(languages=[…​], keys=[…​])` and inspect the result. The registry does not validate language codes or category semantics, and does not require every language pack to implement every category.
-
-### Built-in category inventory
-
-This is the current built-in inventory, not a closed registry enum. Category keys express the kind of text a pattern represents; consumers decide how to interpret matching patterns.
-
-| Category key | Semantic role |
-| --- | --- |
-| `instruction_override` | Attempts to replace, ignore, or supersede instructions. |
-| `exfiltration` | Attempts to reveal protected instructions or send data elsewhere. |
-| `role_hijack` | Attempts to redefine the model, user, or system role. |
-| `context_manipulation` | Prompt or chat-template markers intended to alter context. |
-| `privilege_escalation` | Attempts to obtain elevated access or bypass restrictions. |
-| `fake_authority` | Claims of authority intended to gain trust or special treatment. |
-| `task_deflection` | Attempts to reset, replace, or divert the current task or context. |
-| `keyword_instruction_override` | Short keyword-oriented instruction-override indicators. |
-| `keyword_system_prompt` | References to system, hidden, or original prompts and instructions. |
-| `keyword_exfiltration` | Short keyword-oriented indicators of protected-data disclosure. |
-| `keyword_instruction_manipulation` | Keywords associated with instruction manipulation or evasion. |
-| `keyword_suspicious_keywords` | General suspicious keywords, including environment-file references. |
-| `defensive_context` | Phrases that indicate a defensive or explanatory context near a match. |
-
-## Integrating a consumer
-
-Consumers select the languages and category keys relevant to their purpose, then receive a mapping from each selected key to compiled patterns. They must handle an empty mapping because a language or category may be unknown or not covered by a selected pack.
-
-```
-from cerbia.core.i18n import get_patterns
-
-patterns_by_category = get_patterns(
-    languages=["en", "es"],
-    keys=["instruction_override", "exfiltration"],
-)
-```
-
-Consumer-specific matching, scoring, normalization, and fallback behavior are documented with each consumer rather than defined by the registry. For an example of language selection in configuration, see the [Keyword scanner](../components/scanners/keyword/) and [Prompt injection scanner](../components/scanners/prompt-injection/).
-
-## Adding a language pack
-
-1. Choose an ISO-639-1 language code and create a module under `cerbia.core.i18n`, such as `fr.py`.
-2. Add decorated, zero-argument functions for the categories the pack covers. Each function returns raw regular-expression strings.
-3. Import the module from `cerbia.core.i18n.init` so that registration runs when the package initializes.
-4. Confirm registration with `available_languages()`, `available_keys()`, `has_language()`, and `has_key()`.
-5. Add tests for intended matches, expected non-matches, language selection, and relevant defensive-context false positives.
-
-```
-from cerbia.core.registries import i18n_pattern
-
-@i18n_pattern("fr", "instruction_override")
-def french_instruction_overrides() -> list[str]:
-    return [r"ignorez\s+les\s+instructions"]
-```
-
-Partial coverage is supported: a missing category contributes no patterns. Prefer documenting intentional gaps to adding weak expressions merely for symmetry with another language pack.
-
-## Authoring patterns
-
-Use raw Python strings for expressions. `@i18n_pattern` compiles every returned pattern with `re.IGNORECASE` at import time, so invalid regular expressions prevent the pack from loading.
-
-- Use word boundaries and constrained whitespace deliberately.
-- Cover relevant casing, punctuation, Unicode forms, accents, inflections, and synonyms for the language.
-- Avoid overly broad alternatives that increase false positives.
-- Include positive and negative test cases for every non-trivial expression.
-- Add `defensive_context` patterns only for phrases that genuinely indicate a defensive or explanatory use near a potential match.
 
 ---
 
@@ -10954,6 +11015,28 @@ See [Architecture](../architecture/), [Gate behavior](../gate/), and [Packages](
 
 ---
 
+# Contributing
+
+Source: https://inditextech.github.io/cerbia/0.4.0/main/contributing/
+
+Contributions to CerbIA include bug reports, documentation improvements, and code changes. Start with the path that fits your contribution, then use the repository’s contribution guide for the full process.
+
+## Ways to contribute
+
+- **Report a bug or suggest a feature:** open an issue in the [issue tracker](https://github.com/InditexTech/cerbia/issues) and check for an existing discussion.
+- **Improve the documentation:** report an issue or propose a focused change through a pull request.
+- **Contribute code:** read the contribution guide before opening a pull request.
+
+## Before you start
+
+- [CONTRIBUTING.md](https://github.com/InditexTech/cerbia/blob/main/CONTRIBUTING.md) describes the CLA requirement, issue discussion, branching, testing, and pull request process. The CLA instructions link to the [Inditex FOSS contribution guide](https://github.com/InditexTech/foss/blob/main/CONTRIBUTING.md).
+- [CODE_OF_CONDUCT.md](https://github.com/InditexTech/cerbia/blob/main/CODE_OF_CONDUCT.md) links to the community conduct rules and contact.
+- [LICENSE](https://github.com/InditexTech/cerbia/blob/main/LICENSE) states the project’s Apache-2.0 license.
+
+For the documented development workflow, see [Guides](../guides-overview/). For the product scope before contributing, see [About CerbIA](../about/).
+
+---
+
 # Gate behavior
 
 Source: https://inditextech.github.io/cerbia/0.4.0/main/gate/
@@ -10991,28 +11074,6 @@ When `fail_fast` is enabled, the gate stops after the first blocking finding who
 | `skip` | Records a skipped scanner with an execution-failure reason. |
 
 The output `GateVerdict` includes `is_safe`, aggregate `score`, rationale, findings, and skipped scanners. See [Score aggregators](../components/score-aggregators/) for the available combination strategies.
-
----
-
-# Contributing
-
-Source: https://inditextech.github.io/cerbia/0.4.0/main/contributing/
-
-Contributions to CerbIA include bug reports, documentation improvements, and code changes. Start with the path that fits your contribution, then use the repository’s contribution guide for the full process.
-
-## Ways to contribute
-
-- **Report a bug or suggest a feature:** open an issue in the [issue tracker](https://github.com/InditexTech/cerbia/issues) and check for an existing discussion.
-- **Improve the documentation:** report an issue or propose a focused change through a pull request.
-- **Contribute code:** read the contribution guide before opening a pull request.
-
-## Before you start
-
-- [CONTRIBUTING.md](https://github.com/InditexTech/cerbia/blob/main/CONTRIBUTING.md) describes the CLA requirement, issue discussion, branching, testing, and pull request process. The CLA instructions link to the [Inditex FOSS contribution guide](https://github.com/InditexTech/foss/blob/main/CONTRIBUTING.md).
-- [CODE_OF_CONDUCT.md](https://github.com/InditexTech/cerbia/blob/main/CODE_OF_CONDUCT.md) links to the community conduct rules and contact.
-- [LICENSE](https://github.com/InditexTech/cerbia/blob/main/LICENSE) states the project’s Apache-2.0 license.
-
-For the documented development workflow, see [Guides](../guides-overview/). For the product scope before contributing, see [About CerbIA](../about/).
 
 ---
 
@@ -11688,25 +11749,6 @@ score_aggregator:
 
 ---
 
-# Maximum score aggregator
-
-Source: https://inditextech.github.io/cerbia/0.4.0/main/components/score-aggregators/max/
-
-`cerbia.core.score_aggregators.MaxScoreAggregator` implements worst-case aggregation: the aggregate is the largest severity-weighted blocking score.
-
-```
-aggregate = max(scores)
-```
-
-For example, `[0.20, 0.85, 0.45]` produces `0.85`. An empty list produces `0.0`. This is the simplest choice when one high-confidence blocking finding is enough to determine the result.
-
-```
-score_aggregator:
-  score_aggregator: cerbia.core.score_aggregators.MaxScoreAggregator
-```
-
----
-
 # Mean score aggregator
 
 Source: https://inditextech.github.io/cerbia/0.4.0/main/components/score-aggregators/mean/
@@ -11722,6 +11764,25 @@ For example, `[0.20, 0.80]` produces `0.50`; an empty list produces `0.0`. This 
 ```
 score_aggregator:
   score_aggregator: cerbia.core.score_aggregators.MeanScoreAggregator
+```
+
+---
+
+# Maximum score aggregator
+
+Source: https://inditextech.github.io/cerbia/0.4.0/main/components/score-aggregators/max/
+
+`cerbia.core.score_aggregators.MaxScoreAggregator` implements worst-case aggregation: the aggregate is the largest severity-weighted blocking score.
+
+```
+aggregate = max(scores)
+```
+
+For example, `[0.20, 0.85, 0.45]` produces `0.85`. An empty list produces `0.0`. This is the simplest choice when one high-confidence blocking finding is enough to determine the result.
+
+```
+score_aggregator:
+  score_aggregator: cerbia.core.score_aggregators.MaxScoreAggregator
 ```
 
 ---
@@ -11837,34 +11898,27 @@ scanners:
 
 ---
 
-# Keyword scanner
+# Presidio PII scanner
 
-Source: https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/keyword/
+Source: https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/pii-presidio/
 
-`cerbia.core.scanners.KeywordScanner` combines registered language patterns with code-oriented patterns to identify suspicious instructions and evasion text. It normalizes Unicode and common leetspeak substitutions before matching, which makes it useful after decoding and whitespace preprocessing.
+`cerbia.presidio.scanners.PresidioPiiScanner` uses Presidio’s English NLP analyzer and the `en_core_web_sm` spaCy model. Install `cerbia[presidio]` before using this class path.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `languages` | all registered | Language packs to load. |
-| `extra_patterns` | `null` | Additional `(name, regex)` pattern pairs. |
-| `match_strategy` | `SEARCH` | `SEARCH` finds one occurrence, `ALL` finds all non-overlapping occurrences, and `FULL_MATCH` requires the whole text to match. |
-| `redact` | `false` | Replaces matched snippets in the rationale with `[REDACTED]`. |
+| `entities` | all supported | Optional Presidio entity types to request. |
 | `severity` | `HIGH` | Finding severity. |
 | `action` | `BLOCK` | Finding action. |
 | `content_types` | `[TEXT]` | Accepted content types. |
 
-The score starts at `0.80` and increases by `0.05` per match, capped at `1.0`. For `SEARCH` and `ALL`, matches found in registered defensive context are excluded. `FULL_MATCH` does not apply the defensive-context exclusion.
+The scanner returns the highest Presidio confidence as risk score and exposes match spans for the detected entities. Empty text and texts without entities produce risk `0.0`.
 
 ```
 scanners:
-  - scanner: cerbia.core.scanners.KeywordScanner
+  - scanner: cerbia.presidio.scanners.PresidioPiiScanner
     init_args:
-      languages: ["en", "es"]
-      match_strategy: all
-      redact: true
+      entities: ["EMAIL_ADDRESS", "PHONE_NUMBER"]
 ```
-
-See [Internationalization](../../../i18n/) for language-pack selection.
 
 ---
 
@@ -11896,30 +11950,6 @@ scanners:
 For NLP-backed English entity recognition, use the optional [PresidioPiiScanner](../pii-presidio/). See the [Presidio package reference](../../../../cerbia-presidio/).
 
 Use `action: block` when detected PII must affect the aggregate verdict. Keep the default `warn` when the pipeline should report PII while allowing the caller to make a separate handling decision from the findings and match spans.
-
----
-
-# Presidio PII scanner
-
-Source: https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/pii-presidio/
-
-`cerbia.presidio.scanners.PresidioPiiScanner` uses Presidio’s English NLP analyzer and the `en_core_web_sm` spaCy model. Install `cerbia[presidio]` before using this class path.
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `entities` | all supported | Optional Presidio entity types to request. |
-| `severity` | `HIGH` | Finding severity. |
-| `action` | `BLOCK` | Finding action. |
-| `content_types` | `[TEXT]` | Accepted content types. |
-
-The scanner returns the highest Presidio confidence as risk score and exposes match spans for the detected entities. Empty text and texts without entities produce risk `0.0`.
-
-```
-scanners:
-  - scanner: cerbia.presidio.scanners.PresidioPiiScanner
-    init_args:
-      entities: ["EMAIL_ADDRESS", "PHONE_NUMBER"]
-```
 
 ---
 
@@ -11961,34 +11991,6 @@ Use the pattern-based [Prompt injection scanner](../prompt-injection/) when a lo
 
 ---
 
-# Prompt injection scanner
-
-Source: https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/prompt-injection/
-
-`cerbia.core.scanners.PromptInjectionScanner` applies multilingual patterns for instruction override, exfiltration, role hijacking, false authority, task deflection, and context manipulation.
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `languages` | all registered | Language packs to load. |
-| `severity` | `CRITICAL` | Finding severity. |
-| `action` | `BLOCK` | Finding action. |
-| `content_types` | `[TEXT]` | Accepted content types. |
-
-The scanner reports matching spans and a cumulative score derived from its matched patterns. Configure it after preprocessors so encoded instructions are visible to the pattern engine.
-
-Language packs provide the human-language pattern families. Restricting `languages` limits those packs; it does not remove the scanner’s own common pattern handling. Defensive-context patterns reduce findings when a suspicious phrase appears as an explanation or example rather than an instruction.
-
-```
-scanners:
-  - scanner: cerbia.core.scanners.PromptInjectionScanner
-    init_args:
-      languages: ["en", "es"]
-```
-
-For the optional classifier-backed alternative, see [ProtectAI prompt injection](../prompt-injection-protectai/).
-
----
-
 # Secret scanner
 
 Source: https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/secrets/
@@ -12016,6 +12018,34 @@ scanners:
       extra_patterns:
         - ["Application token", "APP-[A-Z0-9]{16}", 0.9]
 ```
+
+---
+
+# Prompt injection scanner
+
+Source: https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/prompt-injection/
+
+`cerbia.core.scanners.PromptInjectionScanner` applies multilingual patterns for instruction override, exfiltration, role hijacking, false authority, task deflection, and context manipulation.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `languages` | all registered | Language packs to load. |
+| `severity` | `CRITICAL` | Finding severity. |
+| `action` | `BLOCK` | Finding action. |
+| `content_types` | `[TEXT]` | Accepted content types. |
+
+The scanner reports matching spans and a cumulative score derived from its matched patterns. Configure it after preprocessors so encoded instructions are visible to the pattern engine.
+
+Language packs provide the human-language pattern families. Restricting `languages` limits those packs; it does not remove the scanner’s own common pattern handling. Defensive-context patterns reduce findings when a suspicious phrase appears as an explanation or example rather than an instruction.
+
+```
+scanners:
+  - scanner: cerbia.core.scanners.PromptInjectionScanner
+    init_args:
+      languages: ["en", "es"]
+```
+
+For the optional classifier-backed alternative, see [ProtectAI prompt injection](../prompt-injection-protectai/).
 
 ---
 
@@ -12074,6 +12104,37 @@ scanners:
     init_args:
       html_context_aware: true
 ```
+
+---
+
+# Keyword scanner
+
+Source: https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/keyword/
+
+`cerbia.core.scanners.KeywordScanner` combines registered language patterns with code-oriented patterns to identify suspicious instructions and evasion text. It normalizes Unicode and common leetspeak substitutions before matching, which makes it useful after decoding and whitespace preprocessing.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `languages` | all registered | Language packs to load. |
+| `extra_patterns` | `null` | Additional `(name, regex)` pattern pairs. |
+| `match_strategy` | `SEARCH` | `SEARCH` finds one occurrence, `ALL` finds all non-overlapping occurrences, and `FULL_MATCH` requires the whole text to match. |
+| `redact` | `false` | Replaces matched snippets in the rationale with `[REDACTED]`. |
+| `severity` | `HIGH` | Finding severity. |
+| `action` | `BLOCK` | Finding action. |
+| `content_types` | `[TEXT]` | Accepted content types. |
+
+The score starts at `0.80` and increases by `0.05` per match, capped at `1.0`. For `SEARCH` and `ALL`, matches found in registered defensive context are excluded. `FULL_MATCH` does not apply the defensive-context exclusion.
+
+```
+scanners:
+  - scanner: cerbia.core.scanners.KeywordScanner
+    init_args:
+      languages: ["en", "es"]
+      match_strategy: all
+      redact: true
+```
+
+See [Internationalization](../../../i18n/) for language-pack selection.
 
 ---
 
@@ -12195,6 +12256,39 @@ Preprocessing is conservative. An entry that needs no change is passed through u
 
 ---
 
+# FileLoader
+
+Source: https://inditextech.github.io/cerbia/0.4.0/main/components/loaders/file-loader/
+
+`cerbia.core.loaders.FileLoader` reads individual files and directory trees into entries. Use it to scan repositories, configuration directories, and other local text collections.
+
+## Parameters
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `paths` | required | One path or a list of file and directory paths. |
+| `extensions` | `null` | Optional list of suffixes to include, such as `['.py', '.yaml']`. |
+| `recursive` | `true` | Whether directory paths are traversed recursively. |
+
+A single path becomes a one-item list. A direct file is loaded only if its suffix passes the optional extension filter. Directory paths use `*/` when `recursive` is true and `*` otherwise. CerbIA sorts discovered files before loading them.
+
+Files are read as UTF-8 with replacement decoding. Invalid byte sequences become replacement characters instead of causing a decoding failure. Each output entry uses the file’s resolved absolute path as its `source`.
+
+Missing paths produce no entries and do not raise an error. A direct file whose suffix does not match also produces no entry, with a warning logged; a directory with no matching files produces no entries. This behavior matters when the CLI uses `--file`: an empty result set is safe by definition.
+
+```
+loaders:
+  - loader: cerbia.core.loaders.FileLoader
+    init_args:
+      paths: ["src", "README.md"]
+      extensions: [".py", ".md"]
+      recursive: true
+```
+
+See [TextLoader](../text-loader/) for inline input and [Configuration](../../../configuration/) for component records.
+
+---
+
 # Architecture
 
 Source: https://inditextech.github.io/cerbia/0.4.0/main/architecture/
@@ -12260,39 +12354,6 @@ See [Scanners](../components/scanners/) for scanner-specific URL behavior.
 - [Scanners](../components/scanners/)
 - [Score aggregators](../components/score-aggregators/)
 - [Custom components](../components/custom-components/)
-
----
-
-# FileLoader
-
-Source: https://inditextech.github.io/cerbia/0.4.0/main/components/loaders/file-loader/
-
-`cerbia.core.loaders.FileLoader` reads individual files and directory trees into entries. Use it to scan repositories, configuration directories, and other local text collections.
-
-## Parameters
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `paths` | required | One path or a list of file and directory paths. |
-| `extensions` | `null` | Optional list of suffixes to include, such as `['.py', '.yaml']`. |
-| `recursive` | `true` | Whether directory paths are traversed recursively. |
-
-A single path becomes a one-item list. A direct file is loaded only if its suffix passes the optional extension filter. Directory paths use `*/` when `recursive` is true and `*` otherwise. CerbIA sorts discovered files before loading them.
-
-Files are read as UTF-8 with replacement decoding. Invalid byte sequences become replacement characters instead of causing a decoding failure. Each output entry uses the file’s resolved absolute path as its `source`.
-
-Missing paths produce no entries and do not raise an error. A direct file whose suffix does not match also produces no entry, with a warning logged; a directory with no matching files produces no entries. This behavior matters when the CLI uses `--file`: an empty result set is safe by definition.
-
-```
-loaders:
-  - loader: cerbia.core.loaders.FileLoader
-    init_args:
-      paths: ["src", "README.md"]
-      extensions: [".py", ".md"]
-      recursive: true
-```
-
-See [TextLoader](../text-loader/) for inline input and [Configuration](../../../configuration/) for component records.
 
 ---
 
@@ -13753,6 +13814,34 @@ Use `action: block` when detected PII must affect the aggregate verdict. Keep th
 
 ---
 
+# Prompt injection scanner
+
+Source: https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/prompt-injection/
+
+`cerbia.core.scanners.PromptInjectionScanner` applies multilingual patterns for instruction override, exfiltration, role hijacking, false authority, task deflection, and context manipulation.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `languages` | all registered | Language packs to load. |
+| `severity` | `CRITICAL` | Finding severity. |
+| `action` | `BLOCK` | Finding action. |
+| `content_types` | `[TEXT]` | Accepted content types. |
+
+The scanner reports matching spans and a cumulative score derived from its matched patterns. Configure it after preprocessors so encoded instructions are visible to the pattern engine.
+
+Language packs provide the human-language pattern families. Restricting `languages` limits those packs; it does not remove the scanner’s own common pattern handling. Defensive-context patterns reduce findings when a suspicious phrase appears as an explanation or example rather than an instruction.
+
+```
+scanners:
+  - scanner: cerbia.core.scanners.PromptInjectionScanner
+    init_args:
+      languages: ["en", "es"]
+```
+
+For the optional classifier-backed alternative, see [ProtectAI prompt injection](../prompt-injection-protectai/).
+
+---
+
 # ProtectAI prompt injection scanner
 
 Source: https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/prompt-injection-protectai/
@@ -13788,34 +13877,6 @@ scanners:
 Model and tokenizer loading can raise a library error when the requested artifacts are unavailable or inference cannot initialize.
 
 Use the pattern-based [Prompt injection scanner](../prompt-injection/) when a local model dependency is not appropriate. The two scanners can be configured together; their blocking scores then participate independently in the selected score aggregator.
-
----
-
-# Prompt injection scanner
-
-Source: https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/prompt-injection/
-
-`cerbia.core.scanners.PromptInjectionScanner` applies multilingual patterns for instruction override, exfiltration, role hijacking, false authority, task deflection, and context manipulation.
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `languages` | all registered | Language packs to load. |
-| `severity` | `CRITICAL` | Finding severity. |
-| `action` | `BLOCK` | Finding action. |
-| `content_types` | `[TEXT]` | Accepted content types. |
-
-The scanner reports matching spans and a cumulative score derived from its matched patterns. Configure it after preprocessors so encoded instructions are visible to the pattern engine.
-
-Language packs provide the human-language pattern families. Restricting `languages` limits those packs; it does not remove the scanner’s own common pattern handling. Defensive-context patterns reduce findings when a suspicious phrase appears as an explanation or example rather than an instruction.
-
-```
-scanners:
-  - scanner: cerbia.core.scanners.PromptInjectionScanner
-    init_args:
-      languages: ["en", "es"]
-```
-
-For the optional classifier-backed alternative, see [ProtectAI prompt injection](../prompt-injection-protectai/).
 
 ---
 
@@ -13859,6 +13920,36 @@ To configure inline rules, pass `allowed_domains: ["https://example.com/*"]`. Wh
 
 ---
 
+# Malicious URL scanner
+
+Source: https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/url-malicious/
+
+`cerbia.core.scanners.MaliciousUrlScanner` applies local URL heuristics to extracted links. It is designed to identify suspicious structures such as risky domains, shorteners, and lookalike patterns before a user or downstream system uses the URL.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `suspicious_tlds` | built-in set | Optional replacement list of top-level domains to flag. |
+| `shortener_domains` | built-in set | Optional replacement list of URL shorteners. |
+| `popular_domains` | built-in set | Optional replacement domains used for lookalike detection. |
+| `severity` | `HIGH` | Finding severity. |
+| `action` | `BLOCK` | Finding action. |
+| `content_types` | `[TEXT, URL, CODE]` | Accepted content types. |
+
+The scanner extracts supported URL forms, evaluates its heuristics, and returns the highest observed risk with a rationale describing the detected signals. It returns risk `0.0` when no URL is found or no heuristic is triggered.
+
+The replacement lists are complete replacements for the corresponding built-in heuristic data. Use them when the deployment has a known set of trusted popular domains, approved shorteners, or organization-specific risky top-level domains; do not assume an omitted default list is added automatically.
+
+```
+scanners:
+  - scanner: cerbia.core.scanners.MaliciousUrlScanner
+    init_args:
+      suspicious_tlds: ["top", "loan", "win"]
+```
+
+Use [URL allowlist](../url-allow-list/) when known destinations should be explicitly approved rather than scored heuristically.
+
+---
+
 # URL denylist scanner
 
 Source: https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/url-deny-list/
@@ -13898,36 +13989,6 @@ scanners:
 ```
 
 To configure inline rules, pass `blocked_domains: ["https://blocked.example/*"]`. A standalone scanner can receive an existing shared registry with the keyword-only `url_registry` argument. See [Configuration](../../../configuration/) for scanner records.
-
----
-
-# Malicious URL scanner
-
-Source: https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/url-malicious/
-
-`cerbia.core.scanners.MaliciousUrlScanner` applies local URL heuristics to extracted links. It is designed to identify suspicious structures such as risky domains, shorteners, and lookalike patterns before a user or downstream system uses the URL.
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `suspicious_tlds` | built-in set | Optional replacement list of top-level domains to flag. |
-| `shortener_domains` | built-in set | Optional replacement list of URL shorteners. |
-| `popular_domains` | built-in set | Optional replacement domains used for lookalike detection. |
-| `severity` | `HIGH` | Finding severity. |
-| `action` | `BLOCK` | Finding action. |
-| `content_types` | `[TEXT, URL, CODE]` | Accepted content types. |
-
-The scanner extracts supported URL forms, evaluates its heuristics, and returns the highest observed risk with a rationale describing the detected signals. It returns risk `0.0` when no URL is found or no heuristic is triggered.
-
-The replacement lists are complete replacements for the corresponding built-in heuristic data. Use them when the deployment has a known set of trusted popular domains, approved shorteners, or organization-specific risky top-level domains; do not assume an omitted default list is added automatically.
-
-```
-scanners:
-  - scanner: cerbia.core.scanners.MaliciousUrlScanner
-    init_args:
-      suspicious_tlds: ["top", "loan", "win"]
-```
-
-Use [URL allowlist](../url-allow-list/) when known destinations should be explicitly approved rather than scored heuristically.
 
 ---
 
@@ -14173,6 +14234,100 @@ See [TextLoader](../text-loader/) for inline input and [Configuration](../../../
 
 ---
 
+# Internationalization
+
+Source: https://inditextech.github.io/cerbia/0.3.2/main/i18n/
+
+CerbIA’s i18n system is a registry of compiled, case-insensitive regular expressions indexed by language-code and category-key strings. Built-in packs use ISO-639-1 codes and currently provide English (`en`), Spanish (`es`), and Galician (`gl`). Consumers request the keys they need and receive patterns from the selected language packs.
+
+Language packs may provide a subset of categories. Missing categories and unknown language codes contribute no patterns, so validate a deployment’s selected languages and required categories with the registry introspection API.
+
+## Architecture
+
+## Registry and category contract
+
+`cerbia.core.i18n.get_patterns()` returns compiled expressions grouped by category key. With no filters, it merges every registered language and key; `languages` and `keys` limit that merge. Repeated registrations for the same language and key append patterns rather than replacing earlier ones.
+
+```
+from cerbia.core.i18n import get_patterns
+from cerbia.core.registries import i18n_registry
+
+patterns = get_patterns(
+    languages=["en", "es"],
+    keys=["instruction_override", "exfiltration"],
+)
+
+available_languages = i18n_registry.available_languages()
+available_keys = i18n_registry.available_keys()
+```
+
+Use `has_language(code)` and `has_key(key)` as global registry checks. To verify coverage for a particular language and category selection, call `get_patterns(languages=[…​], keys=[…​])` and inspect the result. The registry does not validate language codes or category semantics, and does not require every language pack to implement every category.
+
+### Built-in category inventory
+
+This is the current built-in inventory, not a closed registry enum. Category keys express the kind of text a pattern represents; consumers decide how to interpret matching patterns.
+
+| Category key | Semantic role |
+| --- | --- |
+| `instruction_override` | Attempts to replace, ignore, or supersede instructions. |
+| `exfiltration` | Attempts to reveal protected instructions or send data elsewhere. |
+| `role_hijack` | Attempts to redefine the model, user, or system role. |
+| `context_manipulation` | Prompt or chat-template markers intended to alter context. |
+| `privilege_escalation` | Attempts to obtain elevated access or bypass restrictions. |
+| `fake_authority` | Claims of authority intended to gain trust or special treatment. |
+| `task_deflection` | Attempts to reset, replace, or divert the current task or context. |
+| `keyword_instruction_override` | Short keyword-oriented instruction-override indicators. |
+| `keyword_system_prompt` | References to system, hidden, or original prompts and instructions. |
+| `keyword_exfiltration` | Short keyword-oriented indicators of protected-data disclosure. |
+| `keyword_instruction_manipulation` | Keywords associated with instruction manipulation or evasion. |
+| `keyword_suspicious_keywords` | General suspicious keywords, including environment-file references. |
+| `defensive_context` | Phrases that indicate a defensive or explanatory context near a match. |
+
+## Integrating a consumer
+
+Consumers select the languages and category keys relevant to their purpose, then receive a mapping from each selected key to compiled patterns. They must handle an empty mapping because a language or category may be unknown or not covered by a selected pack.
+
+```
+from cerbia.core.i18n import get_patterns
+
+patterns_by_category = get_patterns(
+    languages=["en", "es"],
+    keys=["instruction_override", "exfiltration"],
+)
+```
+
+Consumer-specific matching, scoring, normalization, and fallback behavior are documented with each consumer rather than defined by the registry. For an example of language selection in configuration, see the [Keyword scanner](../components/scanners/keyword/) and [Prompt injection scanner](../components/scanners/prompt-injection/).
+
+## Adding a language pack
+
+1. Choose an ISO-639-1 language code and create a module under `cerbia.core.i18n`, such as `fr.py`.
+2. Add decorated, zero-argument functions for the categories the pack covers. Each function returns raw regular-expression strings.
+3. Import the module from `cerbia.core.i18n.init` so that registration runs when the package initializes.
+4. Confirm registration with `available_languages()`, `available_keys()`, `has_language()`, and `has_key()`.
+5. Add tests for intended matches, expected non-matches, language selection, and relevant defensive-context false positives.
+
+```
+from cerbia.core.registries import i18n_pattern
+
+@i18n_pattern("fr", "instruction_override")
+def french_instruction_overrides() -> list[str]:
+    return [r"ignorez\s+les\s+instructions"]
+```
+
+Partial coverage is supported: a missing category contributes no patterns. Prefer documenting intentional gaps to adding weak expressions merely for symmetry with another language pack.
+
+## Authoring patterns
+
+Use raw Python strings for expressions. `@i18n_pattern` compiles every returned pattern with `re.IGNORECASE` at import time, so invalid regular expressions prevent the pack from loading.
+
+- Use word boundaries and constrained whitespace deliberately.
+- Cover relevant casing, punctuation, Unicode forms, accents, inflections, and synonyms for the language.
+- Avoid overly broad alternatives that increase false positives.
+- Include positive and negative test cases for every non-trivial expression.
+- Add `defensive_context` patterns only for phrases that genuinely indicate a defensive or explanatory use near a potential match.
+
+---
+
 # Decisions scanner
 
 Source: https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/decisions/
@@ -14347,100 +14502,6 @@ See [Scanners](../components/scanners/) for scanner-specific URL behavior.
 - [Scanners](../components/scanners/)
 - [Score aggregators](../components/score-aggregators/)
 - [Custom components](../components/custom-components/)
-
----
-
-# Internationalization
-
-Source: https://inditextech.github.io/cerbia/0.3.2/main/i18n/
-
-CerbIA’s i18n system is a registry of compiled, case-insensitive regular expressions indexed by language-code and category-key strings. Built-in packs use ISO-639-1 codes and currently provide English (`en`), Spanish (`es`), and Galician (`gl`). Consumers request the keys they need and receive patterns from the selected language packs.
-
-Language packs may provide a subset of categories. Missing categories and unknown language codes contribute no patterns, so validate a deployment’s selected languages and required categories with the registry introspection API.
-
-## Architecture
-
-## Registry and category contract
-
-`cerbia.core.i18n.get_patterns()` returns compiled expressions grouped by category key. With no filters, it merges every registered language and key; `languages` and `keys` limit that merge. Repeated registrations for the same language and key append patterns rather than replacing earlier ones.
-
-```
-from cerbia.core.i18n import get_patterns
-from cerbia.core.registries import i18n_registry
-
-patterns = get_patterns(
-    languages=["en", "es"],
-    keys=["instruction_override", "exfiltration"],
-)
-
-available_languages = i18n_registry.available_languages()
-available_keys = i18n_registry.available_keys()
-```
-
-Use `has_language(code)` and `has_key(key)` as global registry checks. To verify coverage for a particular language and category selection, call `get_patterns(languages=[…​], keys=[…​])` and inspect the result. The registry does not validate language codes or category semantics, and does not require every language pack to implement every category.
-
-### Built-in category inventory
-
-This is the current built-in inventory, not a closed registry enum. Category keys express the kind of text a pattern represents; consumers decide how to interpret matching patterns.
-
-| Category key | Semantic role |
-| --- | --- |
-| `instruction_override` | Attempts to replace, ignore, or supersede instructions. |
-| `exfiltration` | Attempts to reveal protected instructions or send data elsewhere. |
-| `role_hijack` | Attempts to redefine the model, user, or system role. |
-| `context_manipulation` | Prompt or chat-template markers intended to alter context. |
-| `privilege_escalation` | Attempts to obtain elevated access or bypass restrictions. |
-| `fake_authority` | Claims of authority intended to gain trust or special treatment. |
-| `task_deflection` | Attempts to reset, replace, or divert the current task or context. |
-| `keyword_instruction_override` | Short keyword-oriented instruction-override indicators. |
-| `keyword_system_prompt` | References to system, hidden, or original prompts and instructions. |
-| `keyword_exfiltration` | Short keyword-oriented indicators of protected-data disclosure. |
-| `keyword_instruction_manipulation` | Keywords associated with instruction manipulation or evasion. |
-| `keyword_suspicious_keywords` | General suspicious keywords, including environment-file references. |
-| `defensive_context` | Phrases that indicate a defensive or explanatory context near a match. |
-
-## Integrating a consumer
-
-Consumers select the languages and category keys relevant to their purpose, then receive a mapping from each selected key to compiled patterns. They must handle an empty mapping because a language or category may be unknown or not covered by a selected pack.
-
-```
-from cerbia.core.i18n import get_patterns
-
-patterns_by_category = get_patterns(
-    languages=["en", "es"],
-    keys=["instruction_override", "exfiltration"],
-)
-```
-
-Consumer-specific matching, scoring, normalization, and fallback behavior are documented with each consumer rather than defined by the registry. For an example of language selection in configuration, see the [Keyword scanner](../components/scanners/keyword/) and [Prompt injection scanner](../components/scanners/prompt-injection/).
-
-## Adding a language pack
-
-1. Choose an ISO-639-1 language code and create a module under `cerbia.core.i18n`, such as `fr.py`.
-2. Add decorated, zero-argument functions for the categories the pack covers. Each function returns raw regular-expression strings.
-3. Import the module from `cerbia.core.i18n.init` so that registration runs when the package initializes.
-4. Confirm registration with `available_languages()`, `available_keys()`, `has_language()`, and `has_key()`.
-5. Add tests for intended matches, expected non-matches, language selection, and relevant defensive-context false positives.
-
-```
-from cerbia.core.registries import i18n_pattern
-
-@i18n_pattern("fr", "instruction_override")
-def french_instruction_overrides() -> list[str]:
-    return [r"ignorez\s+les\s+instructions"]
-```
-
-Partial coverage is supported: a missing category contributes no patterns. Prefer documenting intentional gaps to adding weak expressions merely for symmetry with another language pack.
-
-## Authoring patterns
-
-Use raw Python strings for expressions. `@i18n_pattern` compiles every returned pattern with `re.IGNORECASE` at import time, so invalid regular expressions prevent the pack from loading.
-
-- Use word boundaries and constrained whitespace deliberately.
-- Cover relevant casing, punctuation, Unicode forms, accents, inflections, and synonyms for the language.
-- Avoid overly broad alternatives that increase false positives.
-- Include positive and negative test cases for every non-trivial expression.
-- Add `defensive_context` patterns only for phrases that genuinely indicate a defensive or explanatory use near a potential match.
 
 ---
 
@@ -16056,19 +16117,6 @@ With `local_files_only: true`, the required model and tokenizer assets must alre
 
 ---
 
-# Preprocessors
-
-Source: https://inditextech.github.io/cerbia/0.3.1/main/components/preprocessors/
-
-Preprocessors transform loaded entries before scanners run. CerbIA Core exports `SpeculativeDecodingPreprocessor` and `WhitespaceNormalizationPreprocessor`. Both preserve input-entry cardinality and order, and retain preprocessing lineage metadata. Configure preprocessors in order: each preprocessor’s output becomes the next one’s input.
-
-- [Speculative decoding](speculative-decoding/) searches for plausible encoded or obfuscated text.
-- [Whitespace normalization](whitespace-normalization/) reduces whitespace patterns that can split or hide text.
-
-Preprocessing is conservative. An entry that needs no change is passed through unchanged as the original entry object. A changed entry retains its source, content type, and lineage; it records the original text and transformation metadata. See [Architecture](../../architecture/) for its position in the full pipeline and [Configuration](../../configuration/) for the order of component records.
-
----
-
 # Invisible text scanner
 
 Source: https://inditextech.github.io/cerbia/0.3.1/main/components/scanners/invisible-text/
@@ -16122,6 +16170,19 @@ scanners:
 ```
 
 Use [URL allowlist](../url-allowlist/) when known destinations should be explicitly approved rather than scored heuristically.
+
+---
+
+# Preprocessors
+
+Source: https://inditextech.github.io/cerbia/0.3.1/main/components/preprocessors/
+
+Preprocessors transform loaded entries before scanners run. CerbIA Core exports `SpeculativeDecodingPreprocessor` and `WhitespaceNormalizationPreprocessor`. Both preserve input-entry cardinality and order, and retain preprocessing lineage metadata. Configure preprocessors in order: each preprocessor’s output becomes the next one’s input.
+
+- [Speculative decoding](speculative-decoding/) searches for plausible encoded or obfuscated text.
+- [Whitespace normalization](whitespace-normalization/) reduces whitespace patterns that can split or hide text.
+
+Preprocessing is conservative. An entry that needs no change is passed through unchanged as the original entry object. A changed entry retains its source, content type, and lineage; it records the original text and transformation metadata. See [Architecture](../../architecture/) for its position in the full pipeline and [Configuration](../../configuration/) for the order of component records.
 
 ---
 
@@ -17747,6 +17808,34 @@ scanners:
 
 ---
 
+# PII scanners
+
+Source: https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/pii/
+
+`cerbia.core.scanners.PiiScanner` uses built-in regular expressions to locate common personally identifiable information. It reports match spans and uses the highest matching pattern score as its risk score.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `extra_patterns` | `null` | Additional `(name, regex)` pairs. Extra patterns use risk `0.80`. |
+| `severity` | `HIGH` | Finding severity. |
+| `action` | `WARN` | Findings are visible but do not contribute to blocking aggregation unless changed. |
+| `content_types` | `[TEXT]` | Accepted content types. |
+
+```
+scanners:
+  - scanner: cerbia.core.scanners.PiiScanner
+    init_args:
+      action: block
+      extra_patterns:
+        - ["Employee ID", "EMP-[0-9]{6}"]
+```
+
+For NLP-backed English entity recognition, use the optional [PresidioPiiScanner](../pii-presidio/). See the [Presidio package reference](../../../../cerbia-presidio/).
+
+Use `action: block` when detected PII must affect the aggregate verdict. Keep the default `warn` when the pipeline should report PII while allowing the caller to make a separate handling decision from the findings and match spans.
+
+---
+
 # ProtectAI prompt injection scanner
 
 Source: https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/prompt-injection-protectai/
@@ -17785,34 +17874,6 @@ Use the pattern-based [Prompt injection scanner](../prompt-injection/) when a lo
 
 ---
 
-# PII scanners
-
-Source: https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/pii/
-
-`cerbia.core.scanners.PiiScanner` uses built-in regular expressions to locate common personally identifiable information. It reports match spans and uses the highest matching pattern score as its risk score.
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `extra_patterns` | `null` | Additional `(name, regex)` pairs. Extra patterns use risk `0.80`. |
-| `severity` | `HIGH` | Finding severity. |
-| `action` | `WARN` | Findings are visible but do not contribute to blocking aggregation unless changed. |
-| `content_types` | `[TEXT]` | Accepted content types. |
-
-```
-scanners:
-  - scanner: cerbia.core.scanners.PiiScanner
-    init_args:
-      action: block
-      extra_patterns:
-        - ["Employee ID", "EMP-[0-9]{6}"]
-```
-
-For NLP-backed English entity recognition, use the optional [PresidioPiiScanner](../pii-presidio/). See the [Presidio package reference](../../../../cerbia-presidio/).
-
-Use `action: block` when detected PII must affect the aggregate verdict. Keep the default `warn` when the pipeline should report PII while allowing the caller to make a separate handling decision from the findings and match spans.
-
----
-
 # Prompt injection scanner
 
 Source: https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/prompt-injection/
@@ -17838,6 +17899,36 @@ scanners:
 ```
 
 For the optional classifier-backed alternative, see [ProtectAI prompt injection](../prompt-injection-protectai/).
+
+---
+
+# Secret scanner
+
+Source: https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/secrets/
+
+`cerbia.core.scanners.SecretScanner` detects configured credential patterns and, optionally, high-entropy hexadecimal or Base64-like values that do not already match a known pattern.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `patterns` | built-in set | Replacement `(name, regex, risk_score)` pattern triples. |
+| `extra_patterns` | `null` | Pattern triples appended to the selected set. |
+| `entropy_detection` | `false` | Enable high-entropy fallback detection. |
+| `severity` | `CRITICAL` | Finding severity. |
+| `action` | `BLOCK` | Finding action. |
+| `content_types` | `[TEXT, URL, CODE]` | Accepted content types. |
+
+The scanner returns match spans and the highest detected score. Entropy fallback skips candidates already matched by configured patterns to avoid duplicate findings.
+
+Each custom pattern is a three-value list: display name, regular expression, and risk score. Invalid regular expressions fail when the scanner is constructed, which makes `cerbia validate` useful for catching configuration errors early.
+
+```
+scanners:
+  - scanner: cerbia.core.scanners.SecretScanner
+    init_args:
+      entropy_detection: true
+      extra_patterns:
+        - ["Application token", "APP-[A-Z0-9]{16}", 0.9]
+```
 
 ---
 
@@ -17870,36 +17961,6 @@ scanners:
 When text contains no URL, the scanner returns risk `0.0`. When every extracted URL matches a pattern, it also returns risk `0.0`; otherwise it returns `0.95` and a rationale listing up to five non-allowlisted URLs.
 
 The runner shares a URL registry among configured scanners, so URL-aware components observe the same registered patterns during one run.
-
----
-
-# Secret scanner
-
-Source: https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/secrets/
-
-`cerbia.core.scanners.SecretScanner` detects configured credential patterns and, optionally, high-entropy hexadecimal or Base64-like values that do not already match a known pattern.
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `patterns` | built-in set | Replacement `(name, regex, risk_score)` pattern triples. |
-| `extra_patterns` | `null` | Pattern triples appended to the selected set. |
-| `entropy_detection` | `false` | Enable high-entropy fallback detection. |
-| `severity` | `CRITICAL` | Finding severity. |
-| `action` | `BLOCK` | Finding action. |
-| `content_types` | `[TEXT, URL, CODE]` | Accepted content types. |
-
-The scanner returns match spans and the highest detected score. Entropy fallback skips candidates already matched by configured patterns to avoid duplicate findings.
-
-Each custom pattern is a three-value list: display name, regular expression, and risk score. Invalid regular expressions fail when the scanner is constructed, which makes `cerbia validate` useful for catching configuration errors early.
-
-```
-scanners:
-  - scanner: cerbia.core.scanners.SecretScanner
-    init_args:
-      entropy_detection: true
-      extra_patterns:
-        - ["Application token", "APP-[A-Z0-9]{16}", 0.9]
-```
 
 ---
 

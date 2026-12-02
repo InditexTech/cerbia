@@ -92,7 +92,7 @@
 - [CLI reference](https://inditextech.github.io/cerbia/prerelease/main/cli/): Use the CerbIA CLI to validate YAML pipelines and scan text or files from the command line.
 - [Configuration](https://inditextech.github.io/cerbia/prerelease/main/configuration/): Configure a CerbIA security gate in YAML, including component classes, initialization arguments, and validation rules.
 - [Contributing](https://inditextech.github.io/cerbia/prerelease/main/contributing/): Ways to contribute to CerbIA and links to its contribution rules.
-- [Gates](https://inditextech.github.io/cerbia/prerelease/main/gate/): Understand how simple and cascade gates turn scanner findings into an allow or block verdict.
+- [Gates](https://inditextech.github.io/cerbia/prerelease/main/gate/): Understand how simple, cascade, and graph gates turn scanner findings into an allow or block verdict.
 - [Guides](https://inditextech.github.io/cerbia/prerelease/main/guides-overview/): Guided paths for trying and extending CerbIA security gates.
 - [Internationalization](https://inditextech.github.io/cerbia/prerelease/main/i18n/): Register and select language-specific pattern packs for CerbIA's built-in scanners.
 - [Logging](https://inditextech.github.io/cerbia/prerelease/main/logging/): Configure host application logging for CerbIA's standard-library logger namespace and levels.
@@ -142,23 +142,23 @@
 - [Score aggregators](https://inditextech.github.io/cerbia/0.7.1/main/components/score-aggregators/): Choose how severity-weighted blocking findings become the score compared with the gate threshold.
 - [CLI reference](https://inditextech.github.io/cerbia/0.7.1/main/cli/): Use the CerbIA CLI to validate YAML pipelines and scan text or files from the command line.
 - [TextLoader](https://inditextech.github.io/cerbia/0.7.1/main/components/loaders/text-loader/): Load one string or an ordered list of inline strings as CerbIA entries.
-- [Whitespace normalization](https://inditextech.github.io/cerbia/0.7.1/main/components/preprocessors/whitespace-normalization/): Normalize spaced, tabbed, and repeated whitespace patterns while preserving entry lineage.
 - [Canary leak scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/canary-leak/): Find configured canary tokens and partial leaks, including encoded or zero-width representations.
+- [Whitespace normalization](https://inditextech.github.io/cerbia/0.7.1/main/components/preprocessors/whitespace-normalization/): Normalize spaced, tabbed, and repeated whitespace patterns while preserving entry lineage.
 - [Presidio PII scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/pii-presidio/): Detect English PII entities with the optional Presidio analyzer and spaCy model integration.
 - [PII scanners](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/pii/): Detect common personally identifiable information with built-in or custom regular expressions.
 - [ProtectAI prompt injection scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/prompt-injection-protectai/): Classify text for prompt injection with the optional ProtectAI DeBERTa-v3 integration.
 - [Secret scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/secrets/): Detect configured credential patterns and optionally flag unmatched high-entropy values.
 - [XSS scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/xss/): Detect encoded HTML and script injection vectors with optional markup-context awareness.
-- [Maximum score with bonus](https://inditextech.github.io/cerbia/0.7.1/main/components/score-aggregators/max-with-bonus/): Combine the highest blocking score with a configurable bonus for each additional blocking finding.
 - [Maximum score aggregator](https://inditextech.github.io/cerbia/0.7.1/main/components/score-aggregators/max/): Use the highest severity-weighted blocking score as the aggregate gate score.
+- [Maximum score with bonus](https://inditextech.github.io/cerbia/0.7.1/main/components/score-aggregators/max-with-bonus/): Combine the highest blocking score with a configurable bonus for each additional blocking finding.
 - [Mean score aggregator](https://inditextech.github.io/cerbia/0.7.1/main/components/score-aggregators/mean/): Average all severity-weighted blocking scores to produce the aggregate gate score.
 - [Keyword scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/keyword/): Match multilingual and code-oriented suspicious patterns after Unicode and leetspeak normalization.
 - [Prompt injection scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/prompt-injection/): Detect multilingual prompt-injection patterns such as instruction override, exfiltration, and role hijacking.
 - [URL allowlist scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/url-allow-list/): Allow only URLs that match configured full-URL wildcard patterns.
-- [Malicious URL scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/url-malicious/): Apply local heuristics to extracted URLs, including risky domains, shorteners, and lookalike patterns.
 - [URL denylist scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/url-deny-list/): Flag extracted URLs that match configured deny rules.
-- [Preprocessors](https://inditextech.github.io/cerbia/0.7.1/main/components/preprocessors/): Transform loaded entries before scanning with decoding and whitespace-normalization preprocessors.
+- [Malicious URL scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/url-malicious/): Apply local heuristics to extracted URLs, including risky domains, shorteners, and lookalike patterns.
 - [Invisible text scanner](https://inditextech.github.io/cerbia/0.7.1/main/components/scanners/invisible-text/): Detect zero-width, bidirectional, format-control, and other hard-to-see Unicode characters.
+- [Preprocessors](https://inditextech.github.io/cerbia/0.7.1/main/components/preprocessors/): Transform loaded entries before scanning with decoding and whitespace-normalization preprocessors.
 - [Gates](https://inditextech.github.io/cerbia/0.7.1/main/gate/): Understand how simple and cascade gates turn scanner findings into an allow or block verdict.
 - [FileLoader](https://inditextech.github.io/cerbia/0.7.1/main/components/loaders/file-loader/): Load UTF-8 text from files or recursively discovered directory trees, with optional suffix filters.
 - [Internationalization](https://inditextech.github.io/cerbia/0.7.1/main/i18n/): Register and select language-specific pattern packs for CerbIA's built-in scanners.
@@ -171,8 +171,8 @@
 - [Contributing](https://inditextech.github.io/cerbia/0.7.0/main/contributing/): Ways to contribute to CerbIA and links to its contribution rules.
 - [Guides](https://inditextech.github.io/cerbia/0.7.0/main/guides-overview/): Guided paths for trying and extending CerbIA security gates.
 - [Logging](https://inditextech.github.io/cerbia/0.7.0/main/logging/): Configure host application logging for CerbIA's standard-library logger namespace and levels.
-- [Packages](https://inditextech.github.io/cerbia/0.7.0/main/packages/): Choose a CerbIA distribution and open its package module for installation and API details.
 - [Prerequisites](https://inditextech.github.io/cerbia/0.7.0/main/prerequisites/): Requirements and installation steps before using CerbIA.
+- [Packages](https://inditextech.github.io/cerbia/0.7.0/main/packages/): Choose a CerbIA distribution and open its package module for installation and API details.
 - [Getting started](https://inditextech.github.io/cerbia/0.7.0/main/quickstart/): Build and run a first CerbIA pipeline from loaders, scanners, and a YAML configuration.
 - [About CerbIA](https://inditextech.github.io/cerbia/0.7.0/main/about/): Security gates for AI agents' inputs and outputs.
 - [Custom components](https://inditextech.github.io/cerbia/0.7.0/main/components/custom-components/): Define and load custom pipeline components from fully qualified Python classes in configuration.
@@ -183,12 +183,12 @@
 - [TextLoader](https://inditextech.github.io/cerbia/0.7.0/main/components/loaders/text-loader/): Load one string or an ordered list of inline strings as CerbIA entries.
 - [Whitespace normalization](https://inditextech.github.io/cerbia/0.7.0/main/components/preprocessors/whitespace-normalization/): Normalize spaced, tabbed, and repeated whitespace patterns while preserving entry lineage.
 - [Maximum score with bonus](https://inditextech.github.io/cerbia/0.7.0/main/components/score-aggregators/max-with-bonus/): Combine the highest blocking score with a configurable bonus for each additional blocking finding.
-- [Maximum score aggregator](https://inditextech.github.io/cerbia/0.7.0/main/components/score-aggregators/max/): Use the highest severity-weighted blocking score as the aggregate gate score.
 - [Mean score aggregator](https://inditextech.github.io/cerbia/0.7.0/main/components/score-aggregators/mean/): Average all severity-weighted blocking scores to produce the aggregate gate score.
+- [Maximum score aggregator](https://inditextech.github.io/cerbia/0.7.0/main/components/score-aggregators/max/): Use the highest severity-weighted blocking score as the aggregate gate score.
 - [Canary leak scanner](https://inditextech.github.io/cerbia/0.7.0/main/components/scanners/canary-leak/): Find configured canary tokens and partial leaks, including encoded or zero-width representations.
 - [Preprocessors](https://inditextech.github.io/cerbia/0.7.0/main/components/preprocessors/): Transform loaded entries before scanning with decoding and whitespace-normalization preprocessors.
-- [PII scanners](https://inditextech.github.io/cerbia/0.7.0/main/components/scanners/pii/): Detect common personally identifiable information with built-in or custom regular expressions.
 - [Presidio PII scanner](https://inditextech.github.io/cerbia/0.7.0/main/components/scanners/pii-presidio/): Detect English PII entities with the optional Presidio analyzer and spaCy model integration.
+- [PII scanners](https://inditextech.github.io/cerbia/0.7.0/main/components/scanners/pii/): Detect common personally identifiable information with built-in or custom regular expressions.
 - [ProtectAI prompt injection scanner](https://inditextech.github.io/cerbia/0.7.0/main/components/scanners/prompt-injection-protectai/): Classify text for prompt injection with the optional ProtectAI DeBERTa-v3 integration.
 - [XSS scanner](https://inditextech.github.io/cerbia/0.7.0/main/components/scanners/xss/): Detect encoded HTML and script injection vectors with optional markup-context awareness.
 - [Keyword scanner](https://inditextech.github.io/cerbia/0.7.0/main/components/scanners/keyword/): Match multilingual and code-oriented suspicious patterns after Unicode and leetspeak normalization.
@@ -209,8 +209,8 @@
 - [Additional information](https://inditextech.github.io/cerbia/0.6.0/main/additional-information/): CerbIA change history, support, and security reporting information.
 - [Contributing](https://inditextech.github.io/cerbia/0.6.0/main/contributing/): Ways to contribute to CerbIA and links to its contribution rules.
 - [Guides](https://inditextech.github.io/cerbia/0.6.0/main/guides-overview/): Guided paths for trying and extending CerbIA security gates.
-- [Logging](https://inditextech.github.io/cerbia/0.6.0/main/logging/): Configure host application logging for CerbIA's standard-library logger namespace and levels.
 - [Packages](https://inditextech.github.io/cerbia/0.6.0/main/packages/): Choose a CerbIA distribution and open its package module for installation and API details.
+- [Logging](https://inditextech.github.io/cerbia/0.6.0/main/logging/): Configure host application logging for CerbIA's standard-library logger namespace and levels.
 - [Prerequisites](https://inditextech.github.io/cerbia/0.6.0/main/prerequisites/): Requirements and installation steps before using CerbIA.
 - [Getting started](https://inditextech.github.io/cerbia/0.6.0/main/quickstart/): Build and run a first CerbIA pipeline from loaders, scanners, and a YAML configuration.
 - [Custom components](https://inditextech.github.io/cerbia/0.6.0/main/components/custom-components/): Define and load custom pipeline components from fully qualified Python classes in configuration.
@@ -244,9 +244,9 @@
 - [Speculative decoding](https://inditextech.github.io/cerbia/0.6.0/main/components/preprocessors/speculative-decoding/): Recover plausible encoded or obfuscated text before scanners inspect an entry.
 - [Additional information](https://inditextech.github.io/cerbia/0.5.0/main/additional-information/): CerbIA change history, support, and security reporting information.
 - [Configuration](https://inditextech.github.io/cerbia/0.5.0/main/configuration/): Configure a CerbIA security gate in YAML, including component classes, initialization arguments, and validation rules.
+- [Contributing](https://inditextech.github.io/cerbia/0.5.0/main/contributing/): Ways to contribute to CerbIA and links to its contribution rules.
 - [Gate behavior](https://inditextech.github.io/cerbia/0.5.0/main/gate/): Understand how SecurityGate combines scanner findings, actions, scores, and thresholds into a verdict.
 - [Guides](https://inditextech.github.io/cerbia/0.5.0/main/guides-overview/): Guided paths for trying and extending CerbIA security gates.
-- [Contributing](https://inditextech.github.io/cerbia/0.5.0/main/contributing/): Ways to contribute to CerbIA and links to its contribution rules.
 - [Logging](https://inditextech.github.io/cerbia/0.5.0/main/logging/): Configure host application logging for CerbIA's standard-library logger namespace and levels.
 - [Prerequisites](https://inditextech.github.io/cerbia/0.5.0/main/prerequisites/): Requirements and installation steps before using CerbIA.
 - [Reference](https://inditextech.github.io/cerbia/0.5.0/main/reference-overview/): CerbIA configuration, command, component, and package reference.
@@ -277,14 +277,14 @@
 - [Secret scanner](https://inditextech.github.io/cerbia/0.5.0/main/components/scanners/secrets/): Detect configured credential patterns and optionally flag unmatched high-entropy values.
 - [Preprocessors](https://inditextech.github.io/cerbia/0.5.0/main/components/preprocessors/): Transform loaded entries before scanning with decoding and whitespace-normalization preprocessors.
 - [FileLoader](https://inditextech.github.io/cerbia/0.5.0/main/components/loaders/file-loader/): Load UTF-8 text from files or recursively discovered directory trees, with optional suffix filters.
-- [Decisions scanner](https://inditextech.github.io/cerbia/0.5.0/main/components/scanners/decisions/): Ask fixed questions about text and evaluate typed answers with an application function.
 - [Internationalization](https://inditextech.github.io/cerbia/0.5.0/main/i18n/): Register and select language-specific pattern packs for CerbIA's built-in scanners.
+- [Decisions scanner](https://inditextech.github.io/cerbia/0.5.0/main/components/scanners/decisions/): Ask fixed questions about text and evaluate typed answers with an application function.
 - [Architecture](https://inditextech.github.io/cerbia/0.5.0/main/architecture/): Trace an entry through loading, preprocessing, scanning, aggregation, and result construction.
 - [Speculative decoding](https://inditextech.github.io/cerbia/0.5.0/main/components/preprocessors/speculative-decoding/): Recover plausible encoded or obfuscated text before scanners inspect an entry.
 - [Additional information](https://inditextech.github.io/cerbia/0.4.0/main/additional-information/): CerbIA change history, support, and security reporting information.
 - [Configuration](https://inditextech.github.io/cerbia/0.4.0/main/configuration/): Configure a CerbIA security gate in YAML, including component classes, initialization arguments, and validation rules.
-- [Gate behavior](https://inditextech.github.io/cerbia/0.4.0/main/gate/): Understand how SecurityGate combines scanner findings, actions, scores, and thresholds into a verdict.
 - [Contributing](https://inditextech.github.io/cerbia/0.4.0/main/contributing/): Ways to contribute to CerbIA and links to its contribution rules.
+- [Gate behavior](https://inditextech.github.io/cerbia/0.4.0/main/gate/): Understand how SecurityGate combines scanner findings, actions, scores, and thresholds into a verdict.
 - [Guides](https://inditextech.github.io/cerbia/0.4.0/main/guides-overview/): Guided paths for trying and extending CerbIA security gates.
 - [Logging](https://inditextech.github.io/cerbia/0.4.0/main/logging/): Configure host application logging for CerbIA's standard-library logger namespace and levels.
 - [Packages](https://inditextech.github.io/cerbia/0.4.0/main/packages/): Choose a CerbIA distribution and open its package module for installation and API details.
@@ -300,22 +300,22 @@
 - [TextLoader](https://inditextech.github.io/cerbia/0.4.0/main/components/loaders/text-loader/): Load one string or an ordered list of inline strings as CerbIA entries.
 - [Whitespace normalization](https://inditextech.github.io/cerbia/0.4.0/main/components/preprocessors/whitespace-normalization/): Normalize spaced, tabbed, and repeated whitespace patterns while preserving entry lineage.
 - [Maximum score with bonus](https://inditextech.github.io/cerbia/0.4.0/main/components/score-aggregators/max-with-bonus/): Combine the highest blocking score with a configurable bonus for each additional blocking finding.
-- [Maximum score aggregator](https://inditextech.github.io/cerbia/0.4.0/main/components/score-aggregators/max/): Use the highest severity-weighted blocking score as the aggregate gate score.
 - [Mean score aggregator](https://inditextech.github.io/cerbia/0.4.0/main/components/score-aggregators/mean/): Average all severity-weighted blocking scores to produce the aggregate gate score.
+- [Maximum score aggregator](https://inditextech.github.io/cerbia/0.4.0/main/components/score-aggregators/max/): Use the highest severity-weighted blocking score as the aggregate gate score.
 - [Canary leak scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/canary-leak/): Find configured canary tokens and partial leaks, including encoded or zero-width representations.
-- [Keyword scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/keyword/): Match multilingual and code-oriented suspicious patterns after Unicode and leetspeak normalization.
-- [PII scanners](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/pii/): Detect common personally identifiable information with built-in or custom regular expressions.
 - [Presidio PII scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/pii-presidio/): Detect English PII entities with the optional Presidio analyzer and spaCy model integration.
+- [PII scanners](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/pii/): Detect common personally identifiable information with built-in or custom regular expressions.
 - [ProtectAI prompt injection scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/prompt-injection-protectai/): Classify text for prompt injection with the optional ProtectAI DeBERTa-v3 integration.
-- [Prompt injection scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/prompt-injection/): Detect multilingual prompt-injection patterns such as instruction override, exfiltration, and role hijacking.
 - [Secret scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/secrets/): Detect configured credential patterns and optionally flag unmatched high-entropy values.
+- [Prompt injection scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/prompt-injection/): Detect multilingual prompt-injection patterns such as instruction override, exfiltration, and role hijacking.
 - [URL allowlist scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/url-allowlist/): Allow only URLs that match configured full-URL wildcard patterns.
 - [XSS scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/xss/): Detect encoded HTML and script injection vectors with optional markup-context awareness.
+- [Keyword scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/keyword/): Match multilingual and code-oriented suspicious patterns after Unicode and leetspeak normalization.
 - [Invisible text scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/invisible-text/): Detect zero-width, bidirectional, format-control, and other hard-to-see Unicode characters.
 - [Malicious URL scanner](https://inditextech.github.io/cerbia/0.4.0/main/components/scanners/url-malicious/): Apply local heuristics to extracted URLs, including risky domains, shorteners, and lookalike patterns.
 - [Preprocessors](https://inditextech.github.io/cerbia/0.4.0/main/components/preprocessors/): Transform loaded entries before scanning with decoding and whitespace-normalization preprocessors.
-- [Architecture](https://inditextech.github.io/cerbia/0.4.0/main/architecture/): Trace an entry through loading, preprocessing, scanning, aggregation, and result construction.
 - [FileLoader](https://inditextech.github.io/cerbia/0.4.0/main/components/loaders/file-loader/): Load UTF-8 text from files or recursively discovered directory trees, with optional suffix filters.
+- [Architecture](https://inditextech.github.io/cerbia/0.4.0/main/architecture/): Trace an entry through loading, preprocessing, scanning, aggregation, and result construction.
 - [Internationalization](https://inditextech.github.io/cerbia/0.4.0/main/i18n/): Register and select language-specific pattern packs for CerbIA's built-in scanners.
 - [Speculative decoding](https://inditextech.github.io/cerbia/0.4.0/main/components/preprocessors/speculative-decoding/): Recover plausible encoded or obfuscated text before scanners inspect an entry.
 - [Additional information](https://inditextech.github.io/cerbia/0.3.2/main/additional-information/): CerbIA change history, support, and security reporting information.
@@ -340,11 +340,11 @@
 - [Keyword scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/keyword/): Match multilingual and code-oriented suspicious patterns after Unicode and leetspeak normalization.
 - [Presidio PII scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/pii-presidio/): Detect English PII entities with the optional Presidio analyzer and spaCy model integration.
 - [PII scanners](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/pii/): Detect common personally identifiable information with built-in or custom regular expressions.
-- [ProtectAI prompt injection scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/prompt-injection-protectai/): Classify text for prompt injection with the optional ProtectAI DeBERTa-v3 integration.
 - [Prompt injection scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/prompt-injection/): Detect multilingual prompt-injection patterns such as instruction override, exfiltration, and role hijacking.
+- [ProtectAI prompt injection scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/prompt-injection-protectai/): Classify text for prompt injection with the optional ProtectAI DeBERTa-v3 integration.
 - [URL allowlist scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/url-allow-list/): Allow only URLs that match configured full-URL wildcard patterns.
-- [URL denylist scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/url-deny-list/): Flag extracted URLs that match configured deny rules.
 - [Malicious URL scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/url-malicious/): Apply local heuristics to extracted URLs, including risky domains, shorteners, and lookalike patterns.
+- [URL denylist scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/url-deny-list/): Flag extracted URLs that match configured deny rules.
 - [XSS scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/xss/): Detect encoded HTML and script injection vectors with optional markup-context awareness.
 - [Maximum score with bonus](https://inditextech.github.io/cerbia/0.3.2/main/components/score-aggregators/max-with-bonus/): Combine the highest blocking score with a configurable bonus for each additional blocking finding.
 - [Maximum score aggregator](https://inditextech.github.io/cerbia/0.3.2/main/components/score-aggregators/max/): Use the highest severity-weighted blocking score as the aggregate gate score.
@@ -353,9 +353,9 @@
 - [Secret scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/secrets/): Detect configured credential patterns and optionally flag unmatched high-entropy values.
 - [Preprocessors](https://inditextech.github.io/cerbia/0.3.2/main/components/preprocessors/): Transform loaded entries before scanning with decoding and whitespace-normalization preprocessors.
 - [FileLoader](https://inditextech.github.io/cerbia/0.3.2/main/components/loaders/file-loader/): Load UTF-8 text from files or recursively discovered directory trees, with optional suffix filters.
+- [Internationalization](https://inditextech.github.io/cerbia/0.3.2/main/i18n/): Register and select language-specific pattern packs for CerbIA's built-in scanners.
 - [Decisions scanner](https://inditextech.github.io/cerbia/0.3.2/main/components/scanners/decisions/): Ask fixed questions about text and evaluate typed answers with an application function.
 - [Architecture](https://inditextech.github.io/cerbia/0.3.2/main/architecture/): Trace an entry through loading, preprocessing, scanning, aggregation, and result construction.
-- [Internationalization](https://inditextech.github.io/cerbia/0.3.2/main/i18n/): Register and select language-specific pattern packs for CerbIA's built-in scanners.
 - [Speculative decoding](https://inditextech.github.io/cerbia/0.3.2/main/components/preprocessors/speculative-decoding/): Recover plausible encoded or obfuscated text before scanners inspect an entry.
 - [Additional information](https://inditextech.github.io/cerbia/0.3.1/main/additional-information/): CerbIA change history, support, and security reporting information.
 - [Configuration](https://inditextech.github.io/cerbia/0.3.1/main/configuration/): Configure a CerbIA security gate in YAML, including component classes, initialization arguments, and validation rules.
@@ -387,9 +387,9 @@
 - [Secret scanner](https://inditextech.github.io/cerbia/0.3.1/main/components/scanners/secrets/): Detect configured credential patterns and optionally flag unmatched high-entropy values.
 - [URL allowlist scanner](https://inditextech.github.io/cerbia/0.3.1/main/components/scanners/url-allowlist/): Allow only URLs that match configured full-URL wildcard patterns.
 - [XSS scanner](https://inditextech.github.io/cerbia/0.3.1/main/components/scanners/xss/): Detect encoded HTML and script injection vectors with optional markup-context awareness.
-- [Preprocessors](https://inditextech.github.io/cerbia/0.3.1/main/components/preprocessors/): Transform loaded entries before scanning with decoding and whitespace-normalization preprocessors.
 - [Invisible text scanner](https://inditextech.github.io/cerbia/0.3.1/main/components/scanners/invisible-text/): Detect zero-width, bidirectional, format-control, and other hard-to-see Unicode characters.
 - [Malicious URL scanner](https://inditextech.github.io/cerbia/0.3.1/main/components/scanners/url-malicious/): Apply local heuristics to extracted URLs, including risky domains, shorteners, and lookalike patterns.
+- [Preprocessors](https://inditextech.github.io/cerbia/0.3.1/main/components/preprocessors/): Transform loaded entries before scanning with decoding and whitespace-normalization preprocessors.
 - [FileLoader](https://inditextech.github.io/cerbia/0.3.1/main/components/loaders/file-loader/): Load UTF-8 text from files or recursively discovered directory trees, with optional suffix filters.
 - [Architecture](https://inditextech.github.io/cerbia/0.3.1/main/architecture/): Trace an entry through loading, preprocessing, scanning, aggregation, and result construction.
 - [Internationalization](https://inditextech.github.io/cerbia/0.3.1/main/i18n/): Register and select language-specific pattern packs for CerbIA's built-in scanners.
@@ -418,11 +418,11 @@
 - [Canary leak scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/canary-leak/): Find configured canary tokens and partial leaks, including encoded or zero-width representations.
 - [Keyword scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/keyword/): Match multilingual and code-oriented suspicious patterns after Unicode and leetspeak normalization.
 - [Presidio PII scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/pii-presidio/): Detect English PII entities with the optional Presidio analyzer and spaCy model integration.
-- [ProtectAI prompt injection scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/prompt-injection-protectai/): Classify text for prompt injection with the optional ProtectAI DeBERTa-v3 integration.
 - [PII scanners](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/pii/): Detect common personally identifiable information with built-in or custom regular expressions.
+- [ProtectAI prompt injection scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/prompt-injection-protectai/): Classify text for prompt injection with the optional ProtectAI DeBERTa-v3 integration.
 - [Prompt injection scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/prompt-injection/): Detect multilingual prompt-injection patterns such as instruction override, exfiltration, and role hijacking.
-- [URL allowlist scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/url-allowlist/): Allow only URLs that match configured full-URL wildcard patterns.
 - [Secret scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/secrets/): Detect configured credential patterns and optionally flag unmatched high-entropy values.
+- [URL allowlist scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/url-allowlist/): Allow only URLs that match configured full-URL wildcard patterns.
 - [XSS scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/xss/): Detect encoded HTML and script injection vectors with optional markup-context awareness.
 - [Preprocessors](https://inditextech.github.io/cerbia/0.3.0/main/components/preprocessors/): Transform loaded entries before scanning with decoding and whitespace-normalization preprocessors.
 - [Invisible text scanner](https://inditextech.github.io/cerbia/0.3.0/main/components/scanners/invisible-text/): Detect zero-width, bidirectional, format-control, and other hard-to-see Unicode characters.

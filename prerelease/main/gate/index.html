@@ -75,7 +75,7 @@
     <link rel="canonical" href="https://inditextech.github.io/cerbia/0.7.1/main/gate/">
     <link rel="prev" href="../cli/">
     <link rel="next" href="../packages/">
-    <meta name="description" content="Understand how simple and cascade gates turn scanner findings into an allow or block verdict.">
+    <meta name="description" content="Understand how simple, cascade, and graph gates turn scanner findings into an allow or block verdict.">
     <meta name="generator" content="Antora 3.2.0">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -815,7 +815,7 @@
   <div class="dt-breadcrumb-item dt-breadcrumb-item--active" aria-current="page"><span class="dt-breadcrumb-item__content">Gates</span></div>
 </nav>
         <h1 class="hero__title dt-text dt-text--title-xl">Gates</h1>
-        <p class="hero__excerpt dt-text dt-text--body-l">Understand how simple and cascade gates turn scanner findings into an allow or block verdict.</p>
+        <p class="hero__excerpt dt-text dt-text--body-l">Understand how simple, cascade, and graph gates turn scanner findings into an allow or block verdict.</p>
         <div class="hero__tags">
           <div class="dt-label dt-label--grey">
             <span class="dt-label__content">reference</span>
@@ -851,12 +851,14 @@
 <div class="paragraph">
 <p>A gate checks one entry and returns a verdict: allow it or block it. A simple
 gate checks one scanner list; a cascade checks ordered stages that can allow,
-block, or defer to the next stage. Choose a simple gate for one round of checks
-and a cascade when checks need ordered decision points. An early cascade allow
-ends evaluation, so later stages do not provide checks for that entry.</p>
+block, or defer to the next stage; a graph follows one route-selected path
+through a validated DAG. Choose a simple gate for one round of checks, a
+cascade when checks need ordered score decisions, or a graph when explicit
+current/history predicates choose the next node. An early allow ends evaluation,
+so later checks do not run for that entry.</p>
 </div>
 <div class="paragraph">
-<p>The runner calls the same <code>SecurityGate</code> protocol for either kind of gate and
+<p>The runner calls the same <code>SecurityGate</code> protocol for all three gate types and
 gets a <code>GateVerdict</code>. You do not need to implement or configure that protocol
 directly; see <a href="../architecture/" class="xref page">Architecture</a> for where the gate fits in
 the pipeline.</p>
@@ -872,13 +874,13 @@ Top-level result data can include entry text and finding rationale.</p>
 </div>
 </div>
 <div class="sect2">
-<h3 id="errors-shared-by-both-gate-types"><a class="anchor" href="#errors-shared-by-both-gate-types"></a>Errors shared by both gate types</h3>
+<h3 id="errors-shared-by-gate-types"><a class="anchor" href="#errors-shared-by-gate-types"></a>Errors shared by gate types</h3>
 <div class="paragraph">
-<p>Scanner errors follow the configured <code>on_scanner_error</code> policy. The available
-policies depend on gate type: simple gates support <code>fail</code>, <code>block</code>, and <code>skip</code>;
-cascades support <code>fail</code> and <code>block</code>. The sections below explain their effects
-on scanning and the verdict. See <a href="../configuration/" class="xref page">Configuration</a> for
-defaults and YAML fields.</p>
+<p>Scanner and operational errors follow <code>on_scanner_error</code>. Simple gates support
+<code>fail</code>, <code>block</code>, and <code>skip</code>; cascades and graph gates support <code>fail</code> and
+<code>block</code>. Graph operational faults also include unsupported known content types,
+missing evidence, aggregation failures, invalid aggregates, and routing errors.
+See <a href="../configuration/" class="xref page">Configuration</a> for their effects and YAML fields.</p>
 </div>
 </div>
 </div>
@@ -1015,6 +1017,90 @@ interrupted stage omits its score.</p>
 Normally reached stages include their score; unreached stages do not. Each
 completed finding appears once, in execution order, and its <code>stage</code> names the
 stage that ran its scanner.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="graph-gates"><a class="anchor" href="#graph-gates"></a>Graph Gates</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A graph runs one scanner group at a time, starting from <code>entry_node</code>. Each node
+must resolve a threshold from its own value or the optional root default. A
+score above that threshold blocks immediately, before route selection. Only
+after a node passes its threshold are its routes checked in order; the first
+matching <code>goto</code> selects the next node. If no route matches, or there are no
+routes, the node allows. Routes only select another node and cannot directly
+allow or block. The configured graph must be a directed acyclic graph;
+validation checks every declared edge, including conditional edges that a
+particular input will not select. The runtime does not fan out, join branches,
+or infer a next node.</p>
+</div>
+<div class="paragraph">
+<p>The optional root <code>threshold</code> is inherited by nodes that omit their own value.
+A node override takes precedence, including <code>0.0</code>, as in cascade. A node with
+no root or local threshold is invalid. Only nodes on the selected path run;
+unreached nodes and their checks do not run.</p>
+</div>
+<div class="paragraph">
+<p>Conditions can use the current node or an optional ancestor. Ancestor evidence
+may not exist on a path that skips that node: missing score or finding evidence
+is a nonmatch, never an invented zero. Use <code>visited: false</code> to match absence.
+Nested <code>all</code> and <code>any</code> conditions evaluate left to right with short-circuiting.
+Comparisons require at least one bound: at most one lower (<code>gt</code> or <code>ge</code>) and
+at most one upper (<code>lt</code> or <code>le</code>), combined with AND. For example,
+<code>score: {ge: 0.3, lt: 0.8}</code> matches <code>0.3 &#8656; score &lt; 0.8</code>; the same rules
+apply to finding <code>risk_score</code>. Inverted ranges are invalid, and equal bounds
+are valid only as <code>ge</code> plus <code>le</code>. Score leaves read that
+node&#8217;s local aggregate of severity-weighted positive-risk BLOCK findings;
+finding <code>risk_score</code> reads raw scanner risk. A history condition selects a
+route only and never changes the current node&#8217;s aggregate or automatically
+combines scores/findings across nodes.</p>
+</div>
+<div class="paragraph">
+<p>The <a href="https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/graph.cerbia.yaml">executable
+graph example</a> requires both the triage local score range <code>0.2 &#8656; score &lt; 0.3</code>
+and a historical canary raw risk of at least <code>1.0</code> to select its first <code>goto</code>.
+The BLOCK/LOW canary has raw risk <code>1.0</code>, which severity-weights to local score
+<code>0.25</code>; that local score falls in the range and below the <code>0.3</code> triage threshold.
+Here, <code>score</code> is the current node&#8217;s severity-weighted BLOCK aggregate, while
+<code>finding.risk_score</code> is the scanner&#8217;s raw, unweighted risk. The unsafe example
+blocks because its review-node local score is <code>0.7125</code>, above the <code>0.5</code> node
+threshold, before its route is checked. This is a deterministic routing
+demonstration, not calibrated policy.</p>
+</div>
+<div class="paragraph">
+<p>A graph node with no eligible positive-risk BLOCK findings has local score
+<code>0.0</code>; its configured aggregator is not called. This includes nodes whose
+scanners only produce WARN or PASS findings. Scanner groups with a known
+unsupported content type, absent required evidence, aggregator errors or
+invalid aggregate values, and routing errors are operational faults; the graph
+either propagates errors or stops with a terminal block according to
+<code>on_scanner_error</code>.</p>
+</div>
+<div class="sect2">
+<h3 id="trace-faults-and-limits"><a class="anchor" href="#trace-faults-and-limits"></a>Trace, faults, and limits</h3>
+<div class="paragraph">
+<p>Graph results include only visited nodes, in execution order, and node-owned
+findings. Trace entries record selected <code>goto</code> route indexes, implicit allows,
+threshold blocks, local measured scores, and any operational fault category: <code>scanner_error</code>,
+<code>unsupported_content</code>, <code>missing_evidence</code>, <code>aggregator_error</code>,
+<code>invalid_aggregate</code>, or <code>routing_error</code>. With <code>on_scanner_error: fail</code>, scanner
+and aggregator exceptions propagate; structured graph faults raise
+<code>GraphExecutionError</code>. With <code>block</code>, the graph returns a terminal operational
+verdict, keeps completed findings, and does not route onward. If a fault blocks
+before a local score exists, the outer score <code>1.0</code> is synthetic fail-closed
+provenance, not scanner risk; a fault after aggregation retains the measured
+local score.</p>
+</div>
+<div class="paragraph">
+<p>Custom scanners and aggregators are trusted in-process code, not sandboxed.
+Ordinary Python exceptions may retain traceback frames and their local values;
+the gate does not clear exception frames or guarantee memory sanitization.
+Acyclic topology only guarantees finite route structure; it does not guarantee
+that every security check is present, that thresholds are calibrated, or that a
+policy is secure. There is no automatic history aggregation. The CLI can
+override the graph root threshold; explicit node thresholds keep precedence.</p>
 </div>
 </div>
 </div>

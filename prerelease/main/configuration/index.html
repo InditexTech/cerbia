@@ -850,9 +850,10 @@
 <div class="paragraph">
 <p>CerbIA reads one flat YAML mapping for one security gate. Shared pipeline
 fields stay at the root; <code>type: simple</code> or an absent <code>type</code> selects the simple
-scanner-list variant, while <code>type: cascade</code> selects ordered stages. At
-construction, <code>GateFactory</code> dispatches once to <code>SimpleGate</code> or <code>CascadeGate</code>;
-both implement the <code>SecurityGate</code> protocol used by <code>Runner</code> for each entry.</p>
+scanner-list variant, <code>type: cascade</code> selects ordered stages, and <code>type: graph</code>
+selects explicit single-path routing. At construction, <code>GateFactory</code> dispatches
+to the matching gate implementation; all three implement the <code>SecurityGate</code>
+protocol used by <code>Runner</code> for each entry.</p>
 </div>
 </div>
 </div>
@@ -863,11 +864,11 @@ both implement the <code>SecurityGate</code> protocol used by <code>Runner</code
 <h3 id="schema-validation"><a class="anchor" href="#schema-validation"></a>Schema validation</h3>
 <div class="paragraph">
 <p>All configuration models live in <code>cerbia.core.config</code>: component records,
-<code>SimpleGateConfig</code>, <code>CascadeGateConfig</code>, <code>CascadeStageConfig</code>, and
-<code>GateType</code> (<code>simple</code>/<code>cascade</code>). <code>CerbIAConfig</code> is the discriminated root union.
+<code>SimpleGateConfig</code>, <code>CascadeGateConfig</code>, <code>CascadeStageConfig</code>, <code>GraphGateConfig</code>,
+and <code>GateType</code> (<code>simple</code>/<code>cascade</code>/<code>graph</code>). <code>CerbIAConfig</code> is the discriminated root union.
 Construct or directly validate simple models with <code>SimpleGateConfig</code> or
-<code>SimpleGateConfig.model_validate</code>; validate either variant with the adapter.
-Both root variants constrain <code>type</code> with a literal <code>GateType</code> member.</p>
+<code>SimpleGateConfig.model_validate</code>; validate any variant with the adapter.
+Each root variant constrains <code>type</code> with a literal <code>GateType</code> member.</p>
 </div>
 <div class="paragraph">
 <p><code>CONFIG_ADAPTER</code> is a Pydantic <code>TypeAdapter</code> over the <code>CerbIAConfig</code> discriminated
@@ -875,17 +876,18 @@ union (<code>Field(discriminator="type")</code>). Its outer <code>BeforeValidato
 the simple tag only when <code>type</code> is absent; null or unknown tags are rejected,
 and the caller&#8217;s mapping is not mutated. <code>parse_config</code> is a thin mapping
 entry point to this adapter; it does not dispatch variants itself. Serialized
-configs always include <code>type: simple</code> or <code>type: cascade</code>, including defaulted
-simple configs. The union JSON schema exposes its discriminator and both
-variants. Use the adapter for raw mappings, JSON, or already constructed models.</p>
+configs always include the selected <code>type</code>, including defaulted simple configs.
+The union JSON schema exposes its discriminator and all variants. Use the
+adapter for raw mappings, JSON, or already constructed models.</p>
 </div>
 <div class="paragraph">
 <p><code>parse_config</code> validates the root model before constructing components. Cascade
 roots reject simple-only <code>scanners</code>, <code>score_aggregator</code>, and <code>fail_fast</code>;
 simple roots reject <code>stages</code>. Unknown fields and the old <code>gate</code> wrapper are
 rejected. Component paths remain strings and <code>init_args</code> is forwarded to
-constructors. <code>Runner</code> requires at least one loader; both variants require
-scanners at construction, and each cascade stage requires its own scanners.</p>
+constructors. <code>Runner</code> requires at least one loader; simple and cascade gates
+require scanners at construction, and each cascade stage and graph node requires
+its own scanners.</p>
 </div>
 </div>
 <div class="sect2">
@@ -909,7 +911,7 @@ scanners.</p>
 <h2 id="flat-configuration-shapes"><a class="anchor" href="#flat-configuration-shapes"></a>Flat configuration shapes</h2>
 <div class="sectionbody">
 <div class="paragraph">
-<p>Both variants keep the pipeline name, loaders, and preprocessors at the root.
+<p>All three variants keep the pipeline name, loaders, and preprocessors at the root.
 The scanner and scoring fields distinguish their flat shapes:</p>
 </div>
 <div class="tableblock-wrap"><div class="tablecontainer"><table class="tableblock frame-all grid-all stretch">
@@ -936,6 +938,11 @@ The scanner and scoring fields distinguish their flat shapes:</p>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>stages</code>, optional root <code>threshold</code>, <code>on_scanner_error</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Ordered stages with stage-owned scanners, aggregators, and score decisions.</p></td>
 </tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Graph (<code>type: graph</code>)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>entry_node</code>, ordered <code>nodes</code>, optional <code>threshold</code>, <code>on_scanner_error</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Threshold-gated nodes with optional <code>goto</code> routes through a validated DAG.</p></td>
+</tr>
 </tbody>
 </table></div></div>
 <div class="paragraph">
@@ -946,11 +953,17 @@ configuration</a>. A cascade replaces the simple-only fields with an ordered
 <a href="https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/cascade.cerbia.yaml">canonical
 cascade configuration</a>. These examples are illustrative, not calibrated
 policy. An early cascade allow can skip checks in later stages, so it does not
-provide the same checks as running every scanner in every stage.</p>
+provide the same checks as running every scanner in every stage.
+The <a href="https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/graph.cerbia.yaml">graph example</a>
+shows threshold-first local blocking and a triage route that combines a local
+score range (<code>0.2 &#8656; score &lt; 0.3</code>) with a historical raw finding-risk check for
+optional extra checks. Here, <code>score</code> is the current node&#8217;s severity-weighted
+BLOCK aggregate; <code>finding.risk_score</code> is raw scanner risk. Graph conditions and
+limits are described in <a href="#graph-variant-fields-and-routing">Graph variant fields and routing</a>.</p>
 </div>
 <div class="paragraph">
-<p>These minimal configurations use the same loader and scanners; only the gate
-topology and its scoring fields differ. The cascade&#8217;s first stage defers above
+<p>The simple and cascade examples below use the same loader and scanners; only
+their topology and scoring fields differ. The cascade&#8217;s first stage defers above
 <code>0.2</code>, and its final stage inherits root threshold <code>0.8</code>.</p>
 </div>
 <div class="listingblock">
@@ -1202,12 +1215,125 @@ and a flat findings list whose <code>stage</code> identifies the owner. Every ex
 finding appears once; unreached stages have no score. Simple output has
 <code>stages: null</code> and omits <code>finding.stage</code>.</p>
 </div>
+<div class="paragraph">
+<p>For graphs, unsupported known content types, missing evidence, aggregation
+failures, invalid aggregates, and routing failures are operational faults, not
+route decisions. <code>on_scanner_error: fail</code> propagates scanner or aggregator
+exceptions and raises <code>GraphExecutionError</code> for structured graph faults;
+<code>block</code> returns a terminal fault trace and does not continue to another node.
+Graph nodes may contain only WARN/PASS scanners: these produce a local BLOCK
+score of <code>0.0</code> and do not call the aggregator when no eligible scores exist.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="graph-variant-fields-and-routing"><a class="anchor" href="#graph-variant-fields-and-routing"></a>Graph variant fields and routing</h3>
+<div class="paragraph">
+<p>A graph root requires <code>entry_node</code> and a nonempty ordered <code>nodes</code> list. Each
+node requires a unique nonblank <code>id</code>, nonempty ordered <code>scanners</code>, a
+<code>score_aggregator</code>, and either its own <code>threshold</code> or an inherited root
+threshold. The root threshold is optional; a node threshold overrides it,
+including <code>0.0</code>, matching cascade inheritance. Node declaration order does not
+determine execution.</p>
+</div>
+<div class="paragraph">
+<p>Each node first checks its local severity-weighted BLOCK score. A score strictly
+greater than its resolved threshold blocks immediately, before routes are
+evaluated. Otherwise, routes are checked in order; each route has an optional
+<code>when</code> and a required <code>goto: &lt;node-id&gt;</code>. The first match selects the next node.
+A node may omit routes or have an empty list; if no route matches, the node
+allows. There are no terminal allow/block routes. Every declared node must be
+reachable and all edges, including unused conditional edges, must form an
+acyclic directed graph.</p>
+</div>
+<div class="paragraph">
+<p>Only nodes reached by the selected path run. A block or allow ends the path;
+unreached node checks do not run. First-match routes are evaluated only after a
+node passes its threshold. A conditionally skipped node may leave ancestor
+evidence unavailable on the chosen path; missing score or finding evidence is
+a nonmatch, not a zero score. Use <code>visited: false</code> to test absence explicitly.</p>
+</div>
+<div class="paragraph">
+<p>Conditions are one leaf or a nested <code>all</code>/<code>any</code>. A leaf may select the current
+node or an ancestor using <code>node</code>; ancestor availability on the chosen path is
+optional. Missing score or finding evidence is a nonmatch, not a zero score.
+Use <code>visited: false</code> to test absence explicitly. Graph history does not change
+the node&#8217;s local aggregate, and no score or finding is automatically aggregated
+across history.</p>
+</div>
+<div class="paragraph">
+<p>Numeric comparisons require at least one bound, with at most one lower bound
+(<code>gt</code> or <code>ge</code>) and at most one upper bound (<code>lt</code> or <code>le</code>). Each boundary must
+be a finite strict number from zero through one. Both supplied bounds must
+match (AND): <code>score: {ge: 0.3, lt: 0.8}</code> means <code>0.3 &#8656; score &lt; 0.8</code>;
+the same contract applies to <code>finding.risk_score</code>. <code>ge</code> and <code>le</code> include
+equality; <code>gt</code> and <code>lt</code> exclude it. Lower bounds above upper bounds are invalid;
+equal bounds are legal only with <code>ge</code> and <code>le</code>, for exact equality.
+For score leaves, the value is the selected node&#8217;s local aggregate
+of positive-risk BLOCK findings weighted by severity. For <code>finding.risk_score</code>,
+the value is the scanner&#8217;s raw unweighted risk. A finding condition accepts only
+<code>scanner_id</code> (an exact match) and <code>risk_score</code>, with at least one required. Both
+filters must match the same finding. <code>action</code> and <code>severity</code> are scanner settings
+and public finding metadata, not route filters; supplying them in a finding
+condition is a configuration error. Finding existence alone does not mean detection.</p>
+</div>
+<div class="tableblock-wrap"><div class="tablecontainer"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 33.3333%;">
+<col style="width: 33.3333%;">
+<col style="width: 33.3334%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Condition</th>
+<th class="tableblock halign-left valign-top">Equality</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>gt</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">greater than</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Does not match</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>ge</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">greater than or equal to</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Matches</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>lt</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">less than</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Does not match</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>le</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">less than or equal to</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Matches</p></td>
+</tr>
+</tbody>
+</table></div></div>
+<div class="paragraph">
+<p>The <a href="https://github.com/InditexTech/cerbia/blob/main/examples/cli-usage/graph.cerbia.yaml">executable
+graph configuration</a> uses local built-in scanners. Its BLOCK/LOW canary finding
+has raw risk <code>1.0</code>, which contributes <code>0.25</code> to the local BLOCK score. The
+triage route requires both <code>0.2 &#8656; score &lt; 0.3</code> and raw canary risk <code>&gt;= 1.0</code>;
+the local score is the severity-weighted node aggregate, while <code>risk_score</code> is
+the unweighted scanner value. A local BLOCK score above a node&#8217;s threshold
+causes blocking; raw risk is used only as an explicit routing predicate, not as
+a blocking shortcut. These example thresholds are synthetic, not calibrated.
+Operational faults produce <code>GraphNodeResult</code> trace categories and distinguish
+measured local scores from a synthetic fail-closed outer score when no local
+score exists. Custom scanner and aggregator code is trusted, runs in-process,
+and is not sandboxed. A valid DAG and a runnable example do not prove a security
+policy complete or safe.</p>
+</div>
 </div>
 <div class="sect2">
 <h3 id="python-configuration"><a class="anchor" href="#python-configuration"></a>Python configuration</h3>
 <div class="paragraph">
 <p>Python callers import <code>CerbIAConfig</code>, <code>SimpleGateConfig</code>, <code>CascadeGateConfig</code>,
-<code>CascadeStageConfig</code>, <code>GateType</code>, and <code>parse_config</code> from <code>cerbia.core.config</code>.
+<code>CascadeStageConfig</code>, <code>GraphGateConfig</code>, <code>GateType</code>, and <code>parse_config</code> from
+<code>cerbia.core.config</code>.
 Results use <code>StageResult</code> summaries (<code>id</code>, <code>result</code>, optional <code>score</code>)
 and flat findings with <code>stage</code>. Simple results include <code>stages: null</code>.</p>
 </div>
@@ -1386,6 +1512,10 @@ values are <code>text</code>, <code>url</code>, <code>code</code>, and <code>unk
 <td class="tableblock halign-left valign-top"><p class="tableblock">A known entry type is not listed</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">SimpleGate skips and records the incompatible scanner. CascadeGate treats the mismatch as an operational fault governed by <code>on_scanner_error</code> (<code>fail</code> raises; <code>block</code> returns an unsafe result).</p></td>
 </tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">A known entry type is not listed in a graph node</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The graph treats the mismatch as an operational fault governed by <code>on_scanner_error</code>; it stops at that node and either propagates or returns a terminal block.</p></td>
+</tr>
 </tbody>
 </table></div></div>
 <div class="paragraph">
@@ -1405,7 +1535,9 @@ The core <code>TextLoader</code> and <code>FileLoader</code> currently produce e
 <p>The score aggregator combines severity-weighted scores from positive <code>BLOCK</code>
 findings. SimpleGate uses one configured aggregator for its eligible findings;
 CascadeGate uses the aggregator configured on each stage for that stage&#8217;s own
-findings. Choose an aggregator record and configure its options with
+findings; GraphGate uses the node&#8217;s aggregator for that node only. Graph
+history never contributes to a node&#8217;s local aggregate. With no eligible scores,
+a graph node&#8217;s local score is <code>0.0</code> and its aggregator is not called. Choose an aggregator record and configure its options with
 <code>init_args</code>; see <a href="../components/score-aggregators/" class="xref page">score aggregators</a> for strategies.</p>
 </div>
 <div class="listingblock">
@@ -1472,7 +1604,7 @@ severity weighting. Near-zero positive scores still contribute to aggregation.</
 <h2 id="validate-configuration"><a class="anchor" href="#validate-configuration"></a>Validate configuration</h2>
 <div class="sectionbody">
 <div class="paragraph">
-<p>Validate either canonical flat configuration before scanning:</p>
+<p>Validate any canonical configuration before scanning:</p>
 </div>
 <div class="listingblock">
 <div class="content">
@@ -1482,6 +1614,11 @@ severity weighting. Near-zero positive scores still contribute to aggregation.</
 <div class="listingblock">
 <div class="content">
 <pre class="shiki highlight"><code data-lang="bash"><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4;--shiki-light-bg:#1E1E1E;--shiki-dark-bg:#1E1E1E"><span class="line"><span style="--shiki-light:#DCDCAA;--shiki-dark:#DCDCAA">cerbia</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> validate</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> examples/cli-usage/cascade.cerbia.yaml</span></span></span></code></pre>
+</div>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="shiki highlight"><code data-lang="bash"><span style="--shiki-light:#D4D4D4;--shiki-dark:#D4D4D4;--shiki-light-bg:#1E1E1E;--shiki-dark-bg:#1E1E1E"><span class="line"><span style="--shiki-light:#DCDCAA;--shiki-dark:#DCDCAA">cerbia</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> validate</span><span style="--shiki-light:#CE9178;--shiki-dark:#CE9178"> examples/cli-usage/graph.cerbia.yaml</span></span></span></code></pre>
 </div>
 </div>
 <div class="paragraph">
