@@ -14,6 +14,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+
 ### Added
 
 - Added configurable graph gates with threshold-first node blocking, ordered
@@ -178,7 +180,9 @@ and this project adheres to
 - Normalized the trailing newline when reading `.tool-versions` inside release
   heredocs (#11).
 
-[Unreleased]: https://github.com/InditexTech/cerbia/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/InditexTech/cerbia/compare/v0.8.0...HEAD
+
+[0.8.0]: https://github.com/InditexTech/cerbia/compare/v0.7.1...v0.8.0
 
 [0.7.1]: https://github.com/InditexTech/cerbia/compare/v0.7.0...v0.7.1
 
