@@ -114,7 +114,8 @@ def test_render_validation_summary_renders_cascade_stages_and_rules(mocker) -> N
 
     rendered = output.getvalue()
     assert "Gate: test-cascade · cascade · on_scanner_error=block" in rendered
-    assert "first" in rendered and "last" in rendered
+    assert "first" in rendered
+    assert "last" in rendered
     assert "block: score > threshold=0.8" in rendered
     assert "defer: score > defer_above=0.2" in rendered
     assert "final: allow any score not blocked" in rendered
@@ -156,8 +157,10 @@ def test_render_validation_summary_renders_graph_thresholds_and_goto_routes(mock
 
     rendered = output.getvalue()
     assert "Gate: test-graph · graph · entry=start" in rendered
-    assert "start" in rendered and "end" in rendered
-    assert "0.3" in rendered and "0.5" in rendered
+    assert "start" in rendered
+    assert "end" in rendered
+    assert "0.3" in rendered
+    assert "0.5" in rendered
     assert "0: score ge 0.2 and score lt 0.3 → goto end" in rendered
 
 
