@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock
 
+import httpcore2
 import httpx2
 import pytest
 from cerbia.core.apis import APIConfigError, APIError, RetryConfig
@@ -1056,4 +1057,86 @@ def test_typed_reason_when_installed_core_backend_wraps_socket_error(cause, reas
     assert diagnostic.reason == reason
     assert (diagnostic.transport_error, diagnostic.attempts) == ("connect_error", 2)
     assert diagnostic.target_url == "https://api.test/v1/decisions"
+    assert "CANARY" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "cause,expected",
+    [
+        (OSError(errno.ECONNRESET, "PRIVATE-CANARY"), "Connection reset"),
+        (socket.gaierror(socket.EAI_NONAME, "PRIVATE-CANARY"), "DNS resolution failed"),
+        (ssl.SSLError(errno.ECONNREFUSED, "PRIVATE-CANARY"), None),
+        (RuntimeError("Connection refused PRIVATE-CANARY"), None),
+    ],
+)
+def test_reason_when_read_error_has_wrapped_context_cycle(cause, expected, monkeypatch) -> None:
+    # Given: read errors stay unselected by default, regardless of diagnostic detail.
+    outer = httpx2.ReadError("PRIVATE-CANARY")
+    middle = RuntimeError("PRIVATE-CANARY")
+    outer.__cause__ = middle
+    middle.__context__ = cause
+    middle.__cause__ = outer
+
+    def fail(*args, **kwargs):
+        raise outer
+
+    monkeypatch.setattr(httpx2, "post", fail)
+    monkeypatch.setattr("time.sleep", lambda *args: pytest.fail("must not retry read errors"))
+    http = HTTPClient(base_url="https://api.test", endpoint_path="/check", timeout=2, retry=RetryConfig(max_retries=1))
+    # When
+    with pytest.raises(APIError) as caught:
+        http.request("{}")
+    # Then
+    assert caught.value.diagnostic.reason == expected
+    assert (caught.value.diagnostic.transport_error, caught.value.diagnostic.attempts) == ("read_error", 1)
+    assert "CANARY" not in str(caught.value)
+
+
+def test_generic_reason_when_cause_graph_has_conflicting_socket_details(monkeypatch) -> None:
+    # Given
+    outer = httpx2.ConnectError("PRIVATE-CANARY")
+    outer.__cause__ = OSError(errno.ECONNREFUSED, "PRIVATE-CANARY")
+    outer.__context__ = OSError(errno.ECONNRESET, "PRIVATE-CANARY")
+
+    def fail(*args, **kwargs):
+        raise outer
+
+    monkeypatch.setattr(httpx2, "post", fail)
+    http = HTTPClient(base_url="https://api.test", endpoint_path="/check", timeout=2)
+    # When
+    with pytest.raises(APIError) as caught:
+        http.request("{}")
+    # Then
+    assert caught.value.diagnostic.reason is None
+
+
+@pytest.mark.parametrize("selected,count", [(False, 1), (True, 2)])
+def test_read_reset_reason_when_installed_stream_and_transport_wrap_socket(selected, count, monkeypatch):
+    # Given: real installed read mapping and HTTPX2 transport mapping, no socket I/O.
+    from httpcore2._backends.sync import SyncStream
+
+    sock = Mock()
+    sock.recv.side_effect = OSError(errno.ECONNRESET, "SOCKET-CANARY")
+    stream = SyncStream(sock)
+
+    def fail(*args, **kwargs):
+        stream.read(1)
+
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setattr(httpcore2.ConnectionPool, "handle_request", fail)
+    monkeypatch.setattr("time.sleep", lambda delay: None)
+    http = HTTPClient(
+        base_url="https://api.test",
+        endpoint_path="/check",
+        timeout=2,
+        retry=RetryConfig(max_retries=1, transport_errors=("read_error",) if selected else ()),
+    )
+    # When
+    with pytest.raises(APIError) as caught:
+        http.request("{}")
+    # Then
+    assert caught.value.diagnostic.reason == "Connection reset"
+    assert (caught.value.diagnostic.transport_error, caught.value.diagnostic.attempts) == ("read_error", count)
+    assert sock.recv.call_count == count
     assert "CANARY" not in str(caught.value)

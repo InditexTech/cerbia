@@ -15,7 +15,6 @@ from cerbia.core.models.results import (
     validate_stages,
 )
 from cerbia.core.models.scans import Finding, SkippedScanner
-from cerbia.core.security_gate import GateVerdict
 from cerbia.core.types import Action, Severity
 from pydantic import JsonValue, ValidationError
 
@@ -175,14 +174,6 @@ def test_complete_legacy_json_when_simple_or_cascade(cascade: bool, fault: bool)
             {"id": "first", "result": "block"} if fault else {"id": "first", "result": "block", "score": 0.6},
             {"id": "last", "result": "not_reached"},
         ]
-    expected_verdict = {
-        "is_safe": False,
-        "score": 1.0 if fault else 0.6,
-        "rationale": "retained",
-        "findings": [finding],
-        "skipped_scanners": [],
-        "stages": stages,
-    }
     expected_entry = {
         "entry": {
             "text": "public",
@@ -192,18 +183,16 @@ def test_complete_legacy_json_when_simple_or_cascade(cascade: bool, fault: bool)
             "content_type": "unknown",
         },
         "is_safe": False,
-        "aggregated_score": expected_verdict["score"],
+        "aggregated_score": 1.0 if fault else 0.6,
         "rationale": "retained",
         "findings": [finding],
         "skipped_scanners": [],
         "stages": stages,
     }
     # When
-    verdict = GateVerdict.model_validate(expected_verdict)
     entry = EntryResult.model_validate(expected_entry)
     result = ScanResult(entry_results=[entry])
     # Then: compare whole payloads, not selected fields.
-    assert verdict.model_dump(mode="json") == expected_verdict
     assert entry.model_dump(mode="json") == expected_entry
     assert result.model_dump(mode="json") == {
         "entry_results": [expected_entry],
@@ -211,22 +200,18 @@ def test_complete_legacy_json_when_simple_or_cascade(cascade: bool, fault: bool)
         "total_findings": 1,
         "unsafe_entries": 1,
     }
-    assert GateVerdict.model_validate_json(verdict.model_dump_json()) == verdict
     assert ScanResult.model_validate_json(result.model_dump_json()) == result
 
 
-@pytest.fixture(params=[GateVerdict, EntryResult])
-def result_model(request: pytest.FixtureRequest) -> type[GateVerdict] | type[EntryResult]:
+@pytest.fixture(params=[EntryResult])
+def result_model(request: pytest.FixtureRequest) -> type[EntryResult]:
     return request.param
 
 
-def test_score_kind_absent_when_result_is_serialized(result_model: type[GateVerdict] | type[EntryResult]) -> None:
+def test_score_kind_absent_when_result_is_serialized(result_model: type[EntryResult]) -> None:
     # Given
     data: dict[str, JsonValue] = {"is_safe": True, "rationale": "", "findings": [], "skipped_scanners": []}
-    if result_model is EntryResult:
-        data.update(entry={"text": "public", "source": "inline"}, aggregated_score=0.0)
-    else:
-        data["score"] = 0.0
+    data.update(entry={"text": "public", "source": "inline"}, aggregated_score=0.0)
     # When
     result = result_model.model_validate(data)
     # Then
@@ -238,7 +223,7 @@ def test_score_kind_absent_when_result_is_serialized(result_model: type[GateVerd
 
 @pytest.mark.parametrize("former_value", ["measured", "synthetic", None])
 def test_score_kind_rejected_when_former_field_is_supplied(
-    result_model: type[GateVerdict] | type[EntryResult], former_value: str | None
+    result_model: type[EntryResult], former_value: str | None
 ) -> None:
     # Given
     data: dict[str, JsonValue] = {
@@ -248,10 +233,7 @@ def test_score_kind_rejected_when_former_field_is_supplied(
         "skipped_scanners": [],
         "score_kind": former_value,
     }
-    if result_model is EntryResult:
-        data.update(entry={"text": "public", "source": "inline"}, aggregated_score=0.0)
-    else:
-        data["score"] = 0.0
+    data.update(entry={"text": "public", "source": "inline"}, aggregated_score=0.0)
     # When / Then
     with pytest.raises(ValidationError) as caught:
         result_model.model_validate(data)
@@ -292,20 +274,16 @@ def payload() -> GraphPayload:
     }
 
 
-def parse(result_model: type[GateVerdict] | type[EntryResult], data: GraphPayload) -> GateVerdict | EntryResult:
+def parse(result_model: type[EntryResult], data: GraphPayload) -> EntryResult:
     data = deepcopy(data)
     score = data.pop("outer_score", 0.0)
-    if result_model is EntryResult:
-        return result_model.model_validate(
-            {**data, "entry": {"text": "public", "source": "inline"}, "aggregated_score": score}
-        )
-    return result_model.model_validate({**data, "score": score})
+    return result_model.model_validate(
+        {**data, "entry": {"text": "public", "source": "inline"}, "aggregated_score": score}
+    )
 
 
 @pytest.mark.parametrize("fault_score", ["normal", "measured_fault", "synthetic_fault", "normal_block"])
-def test_roundtrip_when_graph_terminal_has_valid_score(
-    result_model: type[GateVerdict] | type[EntryResult], fault_score: str
-) -> None:
+def test_roundtrip_when_graph_terminal_has_valid_score(result_model: type[EntryResult], fault_score: str) -> None:
     # Given
     data = payload()
     if fault_score != "normal":
@@ -333,7 +311,7 @@ def test_roundtrip_when_graph_terminal_has_valid_score(
         assert "nodes" in properties
         assert "graph_trace" not in properties
     assert "score_kind" not in dumped
-    assert dumped["aggregated_score" if result_model is EntryResult else "score"] == data.get("outer_score", 0.0)
+    assert dumped["aggregated_score"] == data.get("outer_score", 0.0)
     assert dumped["stages"] is None
     assert dumped["findings"][0]["node"] == "first"
     assert result_model.model_validate_json(result.model_dump_json()) == result
@@ -355,9 +333,7 @@ def test_roundtrip_when_graph_terminal_has_valid_score(
         "prior_fault",
     ],
 )
-def test_rejects_when_graph_nodes_are_inconsistent(
-    result_model: type[GateVerdict] | type[EntryResult], case: str
-) -> None:
+def test_rejects_when_graph_nodes_are_inconsistent(result_model: type[EntryResult], case: str) -> None:
     # Given
     data = payload()
     trace = data.get("nodes", [])
@@ -392,9 +368,7 @@ def test_rejects_when_graph_nodes_are_inconsistent(
 
 
 @pytest.mark.parametrize("case", ["missing", "unknown", "reverse", "duplicate", "stage", "skipped"])
-def test_rejects_when_graph_ownership_is_inconsistent(
-    result_model: type[GateVerdict] | type[EntryResult], case: str
-) -> None:
+def test_rejects_when_graph_ownership_is_inconsistent(result_model: type[EntryResult], case: str) -> None:
     # Given
     data = payload()
     findings = data["findings"]
@@ -418,7 +392,7 @@ def test_rejects_when_graph_ownership_is_inconsistent(
 
 @pytest.mark.parametrize("stages", [None, [{"id": "first", "result": "allow", "score": 0.0}]])
 def test_rejects_when_graph_only_fields_have_no_trace(
-    result_model: type[GateVerdict] | type[EntryResult], stages: list[dict[str, JsonValue]] | None
+    result_model: type[EntryResult], stages: list[dict[str, JsonValue]] | None
 ) -> None:
     # Given
     data = payload()
@@ -509,14 +483,11 @@ def test_terminal_when_no_route_selected_omits_route_index(result: str) -> None:
 @pytest.mark.parametrize("cascade", [False, True])
 @pytest.mark.parametrize("explicit_null", [False, True])
 def test_nodes_omitted_when_result_is_simple_or_cascade(
-    result_model: type[GateVerdict] | type[EntryResult], cascade: bool, explicit_null: bool
+    result_model: type[EntryResult], cascade: bool, explicit_null: bool
 ) -> None:
     # Given
     data: dict[str, JsonValue] = {"is_safe": True, "rationale": "", "findings": [], "skipped_scanners": []}
-    if result_model is EntryResult:
-        data.update(entry={"text": "public", "source": "inline"}, aggregated_score=0.0)
-    else:
-        data["score"] = 0.0
+    data.update(entry={"text": "public", "source": "inline"}, aggregated_score=0.0)
     if cascade:
         data["stages"] = [{"id": "guard", "result": "allow", "score": 0.0}]
     if explicit_null:
@@ -532,7 +503,7 @@ def test_nodes_omitted_when_result_is_simple_or_cascade(
 @pytest.mark.parametrize("with_nodes", [False, True])
 @pytest.mark.parametrize("former_value", [None, [{"id": "guard", "result": "allow", "score": 0.0}]])
 def test_graph_trace_rejected_when_former_field_is_supplied(
-    result_model: type[GateVerdict] | type[EntryResult], with_nodes: bool, former_value: JsonValue
+    result_model: type[EntryResult], with_nodes: bool, former_value: JsonValue
 ) -> None:
     # Given
     data: dict[str, JsonValue] = {
@@ -542,10 +513,7 @@ def test_graph_trace_rejected_when_former_field_is_supplied(
         "skipped_scanners": [],
         "graph_trace": former_value,
     }
-    if result_model is EntryResult:
-        data.update(entry={"text": "public", "source": "inline"}, aggregated_score=0.0)
-    else:
-        data["score"] = 0.0
+    data.update(entry={"text": "public", "source": "inline"}, aggregated_score=0.0)
     if with_nodes:
         data["nodes"] = [{"id": "guard", "result": "allow", "score": 0.0}]
     # When / Then
@@ -554,11 +522,12 @@ def test_graph_trace_rejected_when_former_field_is_supplied(
     assert [(error["loc"], error["type"]) for error in caught.value.errors()] == [(("graph_trace",), "extra_forbidden")]
 
 
-def verdict() -> GateVerdict:
-    return GateVerdict.model_validate(
+def staged_entry_result() -> EntryResult:
+    return EntryResult.model_validate(
         {
+            "entry": {"text": "public", "source": "inline"},
             "is_safe": False,
-            "score": 0.6,
+            "aggregated_score": 0.6,
             "rationale": "retained",
             "findings": [
                 {
@@ -602,7 +571,7 @@ def test_public_stage_does_not_accept_private_provenance(field: str) -> None:
 
 @pytest.mark.parametrize("case", ["empty", "no_terminal", "unreached_first", "after_terminal", "duplicate_id"])
 def test_stage_validator_rejects_inconsistent_routing(case: str) -> None:
-    result = verdict()
+    result = staged_entry_result()
     stages = list(result.stages or ())
     match case:
         case "empty":
@@ -618,14 +587,14 @@ def test_stage_validator_rejects_inconsistent_routing(case: str) -> None:
     result.stages = tuple(stages)
 
     with pytest.raises(ValueError):
-        validate_stages(result, result.score)
+        validate_stages(result, result.aggregated_score)
 
 
 @pytest.mark.parametrize(
     "case", ["missing", "unknown", "reverse", "duplicate", "not_reached", "safe", "score", "skipped"]
 )
 def test_stage_validator_rejects_ownership_or_terminal_mismatch(case: str) -> None:
-    result = verdict()
+    result = staged_entry_result()
     match case:
         case "missing":
             result.findings[0].stage = None
@@ -643,17 +612,17 @@ def test_stage_validator_rejects_ownership_or_terminal_mismatch(case: str) -> No
         case "safe":
             result.is_safe = True
         case "score":
-            result.score = 0.7
+            result.aggregated_score = 0.7
         case "skipped":
             result.skipped_scanners = [SkippedScanner(scanner_id="other", scanner_name="Other", reason="unknown owner")]
 
     with pytest.raises(ValueError):
-        validate_stages(result, result.score)
+        validate_stages(result, result.aggregated_score)
 
 
 def test_simple_result_rejects_stage_owned_finding() -> None:
-    result = verdict()
+    result = staged_entry_result()
     result.stages = None
 
     with pytest.raises(ValueError, match="simple findings must omit stage"):
-        validate_stages(result, result.score)
+        validate_stages(result, result.aggregated_score)
