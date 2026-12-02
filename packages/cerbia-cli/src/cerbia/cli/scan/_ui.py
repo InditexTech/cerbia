@@ -1,5 +1,5 @@
 import math
-from typing import assert_never
+from typing import Final, assert_never
 
 from cerbia.core.models.results import EntryResult, GraphNodeResult, ScanResult, StageResult
 from rich.console import Console, Group
@@ -7,6 +7,11 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
+
+_STATUS_SAFE: Final = "✓ SAFE"
+_STATUS_UNSAFE: Final = "✗ UNSAFE"
+_STATUS_STYLE_SAFE: Final = "bold green"
+_STATUS_STYLE_UNSAFE: Final = "bold red"
 
 
 def render_scan_result(results: ScanResult, unsafe_only: bool, output_console: Console) -> None:
@@ -39,7 +44,7 @@ def render_scan_result(results: ScanResult, unsafe_only: bool, output_console: C
 def _build_no_unsafe_panel() -> Panel:
     return Panel(
         Text(""),
-        title=Text("✓ No unsafe entries found", style="bold green"),
+        title=Text("✓ No unsafe entries found", style=_STATUS_STYLE_SAFE),
         border_style="green",
         padding=(0, 1),
     )
@@ -56,7 +61,9 @@ def _build_gate_panel(entry_result: EntryResult, unsafe_only: bool) -> Panel | G
 
     is_safe = entry_result.is_safe
     border = "green" if is_safe else "red"
-    status = Text("✓ SAFE", style="bold green") if is_safe else Text("✗ UNSAFE", style="bold red")
+    status = (
+        Text(_STATUS_SAFE, style=_STATUS_STYLE_SAFE) if is_safe else Text(_STATUS_UNSAFE, style=_STATUS_STYLE_UNSAFE)
+    )
 
     table = Table(show_header=True, expand=True, show_edge=False, pad_edge=False)
     table.add_column("Scanner", style="cyan", width=24, overflow="fold")
@@ -118,9 +125,9 @@ def _graph_status(visit: GraphNodeResult) -> tuple[str, Text]:
         case "goto":
             return "blue", Text("→ GOTO ", style="bold blue")
         case "allow":
-            return "green", Text("✓ SAFE", style="bold green")
+            return "green", Text(_STATUS_SAFE, style=_STATUS_STYLE_SAFE)
         case "block":
-            return "red", Text("✗ UNSAFE", style="bold red")
+            return "red", Text(_STATUS_UNSAFE, style=_STATUS_STYLE_UNSAFE)
         case unreachable:
             assert_never(unreachable)
 
@@ -159,8 +166,8 @@ def _build_graph_subtitle(entry_result: EntryResult, visit: GraphNodeResult) -> 
 
 def _build_stage_panel(entry_result: EntryResult, stage: StageResult, unsafe_only: bool) -> Panel:
     disposition = {
-        "allow": ("✓ SAFE", "green"),
-        "block": ("✗ UNSAFE", "red"),
+        "allow": (_STATUS_SAFE, "green"),
+        "block": (_STATUS_UNSAFE, "red"),
         "defer": ("◇ DEFER", "yellow"),
         "not_reached": ("⊘ NOT REACHED", "dim"),
     }

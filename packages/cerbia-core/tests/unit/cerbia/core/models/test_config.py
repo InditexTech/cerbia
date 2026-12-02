@@ -1,4 +1,6 @@
+from collections import UserDict
 from copy import deepcopy
+from types import MappingProxyType
 
 import pytest
 from cerbia.core.config import parse_config
@@ -206,9 +208,10 @@ def test_node_rejects_when_required_field_is_omitted(field: str) -> None:
     # Given
     raw_node = node("entry", [])
     del raw_node[field]
+    raw = graph([raw_node])
     # When / Then
     with pytest.raises(ValidationError):
-        parse_config(graph([raw_node]))
+        parse_config(raw)
 
 
 @pytest.mark.parametrize(
@@ -260,9 +263,10 @@ def test_nested_reference_rejects_when_descendant_sibling_or_unknown_even_in_uns
         {"when": {"any": [{"visited": True}, {"all": [{"node": reference, "score": {"le": 0}}]}]}, "goto": "sink"},
         *routes,
     ]
+    raw = graph(nodes)
     # When / Then
     with pytest.raises(ValidationError, match="reference"):
-        parse_config(graph(nodes))
+        parse_config(raw)
 
 
 def test_large_graph_parses_when_chain_exceeds_recursion_limit() -> None:
@@ -394,6 +398,41 @@ def test_threshold_when_node_overrides_root_preserves_precedence_and_input(overr
     assert GraphGateConfig.model_validate(config.model_dump()) == config
 
 
+@pytest.mark.parametrize("readonly", [True, False])
+@pytest.mark.parametrize("level", ["root", "nested", "both"])
+@pytest.mark.parametrize("gate_type", ["graph", "cascade"])
+@pytest.mark.parametrize("override", [0, 0.8])
+def test_threshold_inherits_when_input_uses_mappings(
+    readonly: bool,
+    level: str,
+    gate_type: str,
+    override: float,
+) -> None:
+    # Given
+    children = [node("entry", [{"goto": "end"}]), {**node("end", []), "threshold": override}]
+    raw = graph(children)
+    collection = "nodes" if gate_type == "graph" else "stages"
+    if gate_type == "cascade":
+        for child in children:
+            child.pop("routes")
+        children[0]["defer_above"] = 0.2
+        raw = {"type": "cascade", "name": "cascade", "threshold": 0.5, "stages": children}
+    before = deepcopy(raw)
+    if level in {"nested", "both"}:
+        raw = {**raw, collection: [MappingProxyType(child) if readonly else UserDict(child) for child in children]}
+    source = raw
+    if level in {"root", "both"}:
+        source = MappingProxyType(raw) if readonly else UserDict(raw)
+    # When
+    config = parse_config(source)
+    # Then
+    assert isinstance(config, (GraphGateConfig, CascadeGateConfig))
+    resolved = config.nodes if isinstance(config, GraphGateConfig) else config.stages
+    assert [item.threshold for item in resolved] == [0.5, override]
+    assert source == before
+    assert children == before[collection]
+
+
 def test_threshold_when_root_and_node_omitted_rejects() -> None:
     # Given
     raw = graph([node("entry", [])])
@@ -423,12 +462,14 @@ def test_routes_when_not_ordered_collection_rejects(value: JsonValue) -> None:
 
 @pytest.mark.parametrize("value", [True, "0.5", None, -0.1, 1.1, float("nan"), float("inf")])
 @pytest.mark.parametrize("level", ["root", "node"])
-def test_threshold_when_invalid_rejects_like_cascade(value: JsonValue, level: str) -> None:
+@pytest.mark.parametrize("readonly", [False, True])
+def test_threshold_when_invalid_rejects_like_cascade(value: JsonValue, level: str, readonly: bool) -> None:
     # Given
     raw_node = node("entry", [])
     raw = graph([raw_node])
     selected = raw if level == "root" else raw_node
     selected["threshold"] = value
+    source = MappingProxyType({**raw, "nodes": [MappingProxyType(raw_node)]}) if readonly else raw
     # When / Then
     with pytest.raises(ValidationError, match="threshold"):
-        GraphGateConfig.model_validate(raw)
+        GraphGateConfig.model_validate(source)

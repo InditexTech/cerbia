@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, model_validator
@@ -219,10 +220,10 @@ class CascadeGateConfig(_GateConfig):
         Returns:
             JsonValue: A copied mapping with inherited thresholds, or the unchanged input when inapplicable.
         """
-        if isinstance(data, dict) and isinstance(stages := data.get("stages"), list) and "threshold" in data:
+        if isinstance(data, Mapping) and isinstance(stages := data.get("stages"), list) and "threshold" in data:
             inherited_stages: list[JsonValue] = []
             for stage in stages:
-                if isinstance(stage, dict):
+                if isinstance(stage, Mapping):
                     inherited_stages.append({"threshold": data["threshold"], **stage})
                 else:
                     inherited_stages.append(stage)
@@ -336,10 +337,10 @@ class GraphGateConfig(BaseModel):
     @classmethod
     def inherit_thresholds(cls, data: JsonValue) -> JsonValue:
         """Inherit omitted node thresholds without modifying the input, like Cascade."""
-        if isinstance(data, dict) and isinstance(nodes := data.get("nodes"), (list, tuple)) and "threshold" in data:
+        if isinstance(data, Mapping) and isinstance(nodes := data.get("nodes"), (list, tuple)) and "threshold" in data:
             inherited_nodes: list[JsonValue] = []
             for node in nodes:
-                if isinstance(node, dict):
+                if isinstance(node, Mapping):
                     inherited_nodes.append({"threshold": data["threshold"], **node})
                 else:
                     inherited_nodes.append(node)

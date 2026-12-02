@@ -339,9 +339,10 @@ def test_constructor_when_nested_reference_has_wrong_owner_rejects() -> None:
             "goto": "extra",
         },
     )
+    nodes = [entry, end, node("extra")]
     # When / Then
     with pytest.raises(CerbIAConfigError):
-        gate([entry, end, node("extra")])
+        gate(nodes)
     assert entry.scanners[0].calls == []
 
 
@@ -357,7 +358,8 @@ def test_constructor_when_built_collections_mutate_retains_independent_graph() -
     condition = routes[0].when
     assert isinstance(condition, AllCondition)
     leaf = condition.all[0]
-    assert isinstance(leaf, LeafCondition) and leaf.score is not None
+    assert isinstance(leaf, LeafCondition)
+    assert leaf.score is not None
     object.__setattr__(leaf.score, "ge", 0.8)
     scanners.clear()
     routes.clear()
@@ -535,7 +537,8 @@ def test_scan_when_caller_handles_an_exception_preserves_its_traceback(policy, f
         unrelated()
     except ValueError as ambient:
         original_traceback = ambient.__traceback__
-        assert original_traceback is not None and original_traceback.tb_next is not None
+        assert original_traceback is not None
+        assert original_traceback.tb_next is not None
         # When
         if fault is not None and (
             policy == "fail"

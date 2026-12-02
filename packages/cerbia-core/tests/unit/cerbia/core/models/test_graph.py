@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
+from tracemalloc import get_traced_memory, start, stop
 
 import pytest
 from pydantic import JsonValue, TypeAdapter, ValidationError
@@ -23,6 +24,52 @@ def test_topology_helper_accepts_constructed_shape_when_no_config_root_is_availa
     order = validate_graph_topology("entry", nodes)
     # Then
     assert order == ("entry", "end")
+
+
+@pytest.mark.parametrize("node_count", [1000, 2000])
+@pytest.mark.parametrize("historical", [False, True])
+def test_topology_storage_is_linear_when_long_chain_has_sparse_history(node_count: int, historical: bool) -> None:
+    from cerbia.core.config import GraphRouteConfig
+    from cerbia.core.models.graph import AllCondition, AnyCondition, LeafCondition, validate_graph_topology
+
+    # Given: parsed inputs are allocated before measuring topology scratch storage.
+    @dataclass(frozen=True, slots=True)
+    class BuiltNode:
+        id: str
+        routes: tuple[GraphRouteConfig, ...]
+
+    nodes: list[BuiltNode] = []
+    for index in range(node_count - 1):
+        condition = None
+        if historical and index in (node_count // 2, node_count - 2):
+            condition = AllCondition(
+                all=(
+                    LeafCondition(node=str(index), visited=True),
+                    AnyCondition(any=(LeafCondition(node="0", visited=False), LeafCondition(visited=True))),
+                    LeafCondition(node=str(index - 1), visited=True),
+                    LeafCondition(node="0", visited=True),
+                )
+            )
+        route = (
+            GraphRouteConfig(goto=str(index + 1), when=condition)
+            if condition is not None
+            else GraphRouteConfig(goto=str(index + 1))
+        )
+        nodes.append(BuiltNode(str(index), (route,)))
+    nodes.append(BuiltNode(str(node_count - 1), ()))
+
+    # When
+    start()
+    try:
+        order = validate_graph_topology("0", nodes[::-1])
+        _, peak = get_traced_memory()
+    finally:
+        stop()
+
+    # Then: a generous per-node budget excludes the former all-node closure
+    # (about 22 MB for 1000 nodes) without relying on elapsed time or RSS.
+    assert order == tuple(str(index) for index in range(node_count))
+    assert peak < node_count * 2048, f"topology peak {peak} bytes for {node_count} nodes"
 
 
 def test_condition_module_when_loaded_from_active_checkout() -> None:

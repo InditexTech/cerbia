@@ -61,6 +61,25 @@ def test_render_scan_result_when_simple_unsafe_keeps_status_score_and_rationale(
     assert "score=0.64 · Threat found" in output.getvalue()
 
 
+def test_render_scan_result_when_simple_safe_keeps_safe_status_and_score() -> None:
+    result = ScanResult(
+        entry_results=[
+            EntryResult(
+                entry=Entry(text="content", source="config.yaml"),
+                is_safe=True,
+                aggregated_score=0.0,
+                rationale="All scanners passed",
+            )
+        ]
+    )
+    output = StringIO()
+
+    render_scan_result(result, False, Console(file=output, force_terminal=False))
+
+    assert "✓ SAFE" in output.getvalue()
+    assert "score=0.00 · All scanners passed" in output.getvalue()
+
+
 def test_render_scan_result_hides_skipped_scanners_when_unsafe_only_is_enabled() -> None:
     result = ScanResult(
         entry_results=[

@@ -223,9 +223,9 @@ def validate_graph_routes(routes: Sequence["GraphRouteConfig"]) -> None:
             raise PydanticCustomError("graph_routes", "only the last route may be unconditional")
 
 
-def _declared_edges(nodes: Sequence[GraphTopologyNode]) -> tuple[dict[str, set[str]], dict[str, int]]:
+def _declared_edges(nodes: Sequence[GraphTopologyNode]) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     edges: dict[str, set[str]] = {node.id: set() for node in nodes}
-    indegrees = dict.fromkeys(edges, 0)
+    predecessors: dict[str, set[str]] = {node.id: set() for node in nodes}
 
     for node in nodes:
         for route in node.routes:
@@ -236,9 +236,9 @@ def _declared_edges(nodes: Sequence[GraphTopologyNode]) -> tuple[dict[str, set[s
 
                 if target not in edges[node.id]:
                     edges[node.id].add(target)
-                    indegrees[target] += 1
+                    predecessors[target].add(node.id)
 
-    return edges, indegrees
+    return edges, predecessors
 
 
 def _index_topology_nodes(nodes: Sequence[GraphTopologyNode]) -> dict[str, GraphTopologyNode]:
@@ -257,52 +257,62 @@ def _index_topology_nodes(nodes: Sequence[GraphTopologyNode]) -> dict[str, Graph
 
 
 def _topological_order(
-    entry_node: str,
-    by_id: dict[str, GraphTopologyNode],
     edges: dict[str, set[str]],
-    indegrees: dict[str, int],
-) -> tuple[tuple[str, ...], dict[str, set[str]]]:
+    predecessors: dict[str, set[str]],
+) -> tuple[str, ...]:
+    indegrees = {identifier: len(parents) for identifier, parents in predecessors.items()}
     ready = deque(identifier for identifier, degree in indegrees.items() if degree == 0)
     order: list[str] = []
-    ancestors: dict[str, set[str]] = {identifier: set() for identifier in by_id}
     while ready:
         identifier = ready.popleft()
         order.append(identifier)
         for target in edges[identifier]:
-            ancestors[target].update(ancestors[identifier])
-            ancestors[target].add(identifier)
             indegrees[target] -= 1
             if indegrees[target] == 0:
                 ready.append(target)
 
-    if len(order) != len(by_id):
+    if len(order) != len(edges):
         raise PydanticCustomError("graph_cycle", "graph contains a cycle across declared routes")
 
-    if any(identifier != entry_node and entry_node not in ancestors[identifier] for identifier in by_id):
-        raise PydanticCustomError("graph_reachable", "every node must be reachable from entry_node")
-
-    return tuple(order), ancestors
+    return tuple(order)
 
 
-def _validate_condition_references(nodes: Sequence[GraphTopologyNode], ancestors: dict[str, set[str]]) -> None:
+def _reachable_nodes(start: str, edges: dict[str, set[str]]) -> set[str]:
+    visited = {start}
+    pending = [start]
+    while pending:
+        for target in edges[pending.pop()]:
+            if target not in visited:
+                visited.add(target)
+                pending.append(target)
+
+    return visited
+
+
+def _validate_condition_references(nodes: Sequence[GraphTopologyNode], predecessors: dict[str, set[str]]) -> None:
     for node in nodes:
-        for route in node.routes:
-            _validate_route_condition_references(node, route, ancestors)
+        _validate_node_condition_references(node, predecessors)
 
 
-def _validate_route_condition_references(
-    node: GraphTopologyNode, route: "GraphRouteConfig", ancestors: dict[str, set[str]]
-) -> None:
-    if route.when is None:
-        return
-    for reference in iter_condition_node_references(route.when):
-        if reference == node.id or reference in ancestors[node.id]:
+def _validate_node_condition_references(node: GraphTopologyNode, predecessors: dict[str, set[str]]) -> None:
+    ancestors: set[str] | None = None
+    references = (
+        reference
+        for route in node.routes
+        if route.when is not None
+        for reference in iter_condition_node_references(route.when)
+    )
+    for reference in references:
+        if reference == node.id:
             continue
-        raise PydanticCustomError(
-            "graph_reference",
-            "node {node} condition reference {reference} is not current or ancestor",
-            {"node": node.id, "reference": reference},
-        )
+        if ancestors is None:
+            ancestors = _reachable_nodes(node.id, predecessors)
+        if reference not in ancestors:
+            raise PydanticCustomError(
+                "graph_reference",
+                "node {node} condition reference {reference} is not current or ancestor",
+                {"node": node.id, "reference": reference},
+            )
 
 
 def validate_graph_topology(entry_node: str, nodes: Sequence[GraphTopologyNode]) -> tuple[str, ...]:
@@ -322,8 +332,11 @@ def validate_graph_topology(entry_node: str, nodes: Sequence[GraphTopologyNode])
     if entry_node not in by_id:
         raise PydanticCustomError("graph_entry", "entry_node must name an existing node")
 
-    edges, indegrees = _declared_edges(nodes)
-    order, ancestors = _topological_order(entry_node, by_id, edges, indegrees)
-    _validate_condition_references(nodes, ancestors)
+    edges, predecessors = _declared_edges(nodes)
+    order = _topological_order(edges, predecessors)
+    if len(_reachable_nodes(entry_node, edges)) != len(by_id):
+        raise PydanticCustomError("graph_reachable", "every node must be reachable from entry_node")
+
+    _validate_condition_references(nodes, predecessors)
 
     return order
