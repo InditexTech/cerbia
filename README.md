@@ -106,7 +106,6 @@ cerbia scan --config examples/cli-usage/simple.cerbia.yaml --text "A short messa
 - [Packages](https://inditextech.github.io/cerbia/latest/main/packages/)
 - [Logging](https://inditextech.github.io/cerbia/latest/main/logging/)
 - [Examples](examples/README.md)
-- [Cascade CLI example](examples/cli-usage/cascade.cerbia.yaml), documented in the [CLI usage README](examples/cli-usage/README.md).
 - [Custom components](https://inditextech.github.io/cerbia/latest/main/components/custom-components/)
 
 ## Contributing

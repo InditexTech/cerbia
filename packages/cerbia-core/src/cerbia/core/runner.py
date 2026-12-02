@@ -7,7 +7,7 @@ from .loaders.base import Loader
 from .models.entries import Entry
 from .models.results import EntryResult, ScanResult
 from .preprocessors.base import Preprocessor
-from .security_gate._gate import SimpleGate
+from .security_gate import SecurityGate, SimpleGate
 
 __all__ = ["Runner"]
 
@@ -15,20 +15,20 @@ logger = logging.getLogger(__name__)
 
 
 class Runner:
-    """Orchestrate the scanning pipeline for a simple or cascade gate.
+    """Orchestrate the scanning pipeline for a security gate.
 
     Builds loaders, preprocessors, and one security gate from configuration. During a scan, entries are loaded
     from all loaders, preprocessed (producing derived entries), then all entries are run through the gate.
 
     Args:
-        config (CerbIAConfig): Configuration defining loaders, preprocessors, and a simple gate or cascade stages.
+        config (CerbIAConfig): Configuration defining loaders, preprocessors, and the gate topology.
 
     Attributes:
         loaders (list[Loader]): List of configured loaders.
         preprocessors (list[Preprocessor]): List of configured preprocessors.
         scanners (list[Scanner]): Configured scanners; present only for a simple gate.
         score_aggregator (ScoreAggregator): Configured aggregator; present only for a simple gate.
-        gate (SimpleGate | CascadeGate): Constructed SecurityGate implementation used to scan each entry.
+        gate (SecurityGate): Constructed implementation used to scan each entry.
 
     Raises:
         CerbIAConfigError: If no loaders are configured or the gate's scanners violate construction requirements.
@@ -38,7 +38,7 @@ class Runner:
     def __init__(self, config: CerbIAConfig) -> None:
         self._build_loaders(config)
         self._build_preprocessors(config)
-        self.gate = GateFactory.build(config)
+        self.gate: SecurityGate = GateFactory.build(config)
 
         if isinstance(self.gate, SimpleGate):
             self.scanners = self.gate.scanners
@@ -95,6 +95,7 @@ class Runner:
                     findings=gate_result.findings,
                     skipped_scanners=gate_result.skipped_scanners,
                     stages=gate_result.stages,
+                    nodes=gate_result.nodes,
                 )
             )
 

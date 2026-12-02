@@ -4,7 +4,7 @@ import logging
 from abc import ABC, abstractmethod
 from typing import Any
 
-from ..config import ComponentConfig
+from ..models.config import ComponentConfig
 from .exceptions import FactoryError
 
 logger = logging.getLogger(__name__)

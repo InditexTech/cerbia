@@ -1,9 +1,9 @@
 from io import StringIO
 
 import pytest
-from cerbia.cli.scan._ui import _build_stage_panel, render_scan_result
+from cerbia.cli.scan._ui import _build_graph_panel, _build_stage_panel, render_scan_result
 from cerbia.core.models.entries import Entry
-from cerbia.core.models.results import EntryResult, ScanResult
+from cerbia.core.models.results import EntryResult, GraphNodeResult, ScanResult
 from cerbia.core.models.scans import Finding, MatchSpan, SkippedScanner
 from cerbia.core.types import Action, Severity
 from rich.cells import cell_len
@@ -59,6 +59,25 @@ def test_render_scan_result_when_simple_unsafe_keeps_status_score_and_rationale(
 
     assert "✗ UNSAFE" in output.getvalue()
     assert "score=0.64 · Threat found" in output.getvalue()
+
+
+def test_render_scan_result_when_simple_safe_keeps_safe_status_and_score() -> None:
+    result = ScanResult(
+        entry_results=[
+            EntryResult(
+                entry=Entry(text="content", source="config.yaml"),
+                is_safe=True,
+                aggregated_score=0.0,
+                rationale="All scanners passed",
+            )
+        ]
+    )
+    output = StringIO()
+
+    render_scan_result(result, False, Console(file=output, force_terminal=False))
+
+    assert "✓ SAFE" in output.getvalue()
+    assert "score=0.00 · All scanners passed" in output.getvalue()
 
 
 def test_render_scan_result_hides_skipped_scanners_when_unsafe_only_is_enabled() -> None:
@@ -179,6 +198,69 @@ def test_operational_block_renders_literal_stage_and_rationale_without_score() -
 
     assert str(panel.title) == "[/bold]stage · ✗ UNSAFE"
     assert str(panel.subtitle) == "[/bold]private marker"
+
+
+def test_graph_goto_panel_shows_literal_target_in_header_and_score_only_footer() -> None:
+    # Given: a measured graph visit with markup-like node and destination values.
+    visit = GraphNodeResult(
+        id="[bold]triage[/bold]",
+        result="goto",
+        score=0.42,
+        route_index=3,
+        goto="[/bold]review[bold]",
+    )
+    entry = EntryResult(
+        entry=Entry(text="content", source="inline"),
+        is_safe=False,
+        aggregated_score=0.42,
+    )
+
+    # When: rendering the graph node panel.
+    panel = _build_graph_panel(entry, visit, False)
+    output = StringIO()
+    Console(file=output, width=120, force_terminal=False).print(panel)
+
+    # Then: the literal route is visible in the header and the footer has only the local score.
+    assert str(panel.title) == "[bold]triage[/bold] · → GOTO [/bold]review[bold]"
+    assert "[/bold]review[bold]" in output.getvalue()
+    assert str(panel.subtitle) == "score=0.42"
+    assert all(label not in str(panel.subtitle) for label in ("route_index", "goto=", "measured"))
+
+
+def test_graph_panel_keeps_local_score_for_measured_routing_fault() -> None:
+    # Given: a routing fault raised after a local score was computed.
+    visit = GraphNodeResult(id="triage", result="block", score=0.3, fault="routing_error")
+    entry = EntryResult(entry=Entry(text="content", source="inline"), is_safe=False, aggregated_score=1.0)
+
+    # When: rendering the graph node panel.
+    panel = _build_graph_panel(entry, visit, False)
+
+    # Then: the footer retains the local score and fault category without synthetic provenance.
+    assert str(panel.subtitle) == "fault=routing_error · score=0.30"
+    assert all(label not in str(panel.subtitle) for label in ("outer_score", "synthetic", "measured", "route_index"))
+
+
+def test_graph_panel_shows_synthetic_provenance_for_scoreless_fault() -> None:
+    # Given: an operational fault with no local score.
+    visit = GraphNodeResult(id="triage", result="block", fault="scanner_error")
+    entry = EntryResult(entry=Entry(text="content", source="inline"), is_safe=False, aggregated_score=1.0)
+
+    # When: rendering the graph node panel.
+    panel = _build_graph_panel(entry, visit, False)
+
+    # Then: the footer identifies the fault and explicitly marks the outer score as synthetic.
+    assert str(panel.subtitle) == "fault=scanner_error · outer_score=1.00 · synthetic"
+
+
+@pytest.mark.parametrize(("result", "border", "status"), [("allow", "green", "✓ SAFE"), ("block", "red", "✗ UNSAFE")])
+def test_graph_terminal_panel_keeps_status_and_empty_findings(result: str, border: str, status: str) -> None:
+    visit = GraphNodeResult(id="terminal", result=result, score=0.0)
+    panel = _build_graph_panel(
+        EntryResult(entry=Entry(text="content", source="inline"), is_safe=result == "allow"), visit, False
+    )
+
+    assert (panel.border_style, str(panel.title)) == (border, f"terminal · {status}")
+    assert (str(panel.renderable), str(panel.subtitle)) == ("No findings in this node.", "score=0.00")
 
 
 @pytest.mark.parametrize("width", [80, 120])

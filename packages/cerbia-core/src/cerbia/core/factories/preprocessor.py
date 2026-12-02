@@ -1,4 +1,4 @@
-from ..config import PreprocessorConfig
+from ..models.config import PreprocessorConfig
 from ..preprocessors.base import Preprocessor
 from .base import Factory
 

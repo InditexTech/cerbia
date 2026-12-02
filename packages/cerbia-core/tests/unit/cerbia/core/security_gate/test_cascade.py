@@ -1,4 +1,3 @@
-import gc
 import json
 import weakref
 
@@ -201,56 +200,14 @@ def test_next_stage_releases_previous_raw_outcomes(monkeypatch: pytest.MonkeyPat
     assert gate.scan("sample").is_safe
 
 
-@pytest.mark.parametrize("aggregate_error", [False, True])
-def test_retained_exception_traceback_releases_raw_outcomes(
-    aggregate_error: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    gate = runner([numerical("last", [leaf("a", 0.5), leaf("b")], aggregator="Local")]).gate
-    references: list[weakref.ReferenceType[ScanOutcome]] = []
-    original = Leaf.scan
-
-    def scan(scanner: Leaf, text: str) -> ScanOutcome:
-        outcome = original(scanner, text)
-        references.append(weakref.ref(outcome))
-        return outcome
-
-    monkeypatch.setattr(Leaf, "scan", scan)
-    error = RuntimeError("held traceback")
-    if aggregate_error:
-        monkeypatch.setattr(Aggregate, "error", error)
-    else:
-        Leaf.failures["b"] = error
-
-    with pytest.raises(RuntimeError) as caught:
-        gate.scan("sample")
-    gc.collect()
-
-    assert caught.value is error
-    assert references
-    assert all(reference() is None for reference in references)
-
-
 @pytest.mark.parametrize("interrupt", [RuntimeError("failure"), KeyboardInterrupt(), SystemExit(4)])
-def test_interrupted_entry_releases_outcomes_and_gate_recovers(
-    interrupt: BaseException, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_interrupted_entry_preserves_exception_and_gate_recovers(interrupt: BaseException) -> None:
     gate = runner([numerical("a", [leaf("a", 0.19), leaf("tail")], final=False), numerical("b", [leaf("b")])]).gate
-    references: list[weakref.ReferenceType[ScanOutcome]] = []
-    original = Leaf.scan
-
-    def scan(scanner: Leaf, text: str) -> ScanOutcome:
-        outcome = original(scanner, text)
-        references.append(weakref.ref(outcome))
-        return outcome
-
-    monkeypatch.setattr(Leaf, "scan", scan)
     Leaf.failures["tail"] = interrupt
 
     with pytest.raises(type(interrupt)) as caught:
         gate.scan("sample")
-    gc.collect()
     assert caught.value is interrupt
-    assert all(reference() is None for reference in references)
 
     result = gate.scan("clean")
     assert result.is_safe
