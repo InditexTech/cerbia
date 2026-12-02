@@ -8,36 +8,38 @@
 
 CerbIA reads one flat YAML mapping for one security gate. Shared pipeline
 fields stay at the root; `type: simple` or an absent `type` selects the simple
-scanner-list variant, while `type: cascade` selects ordered stages. At
-construction, `GateFactory` dispatches once to `SimpleGate` or `CascadeGate`;
-both implement the `SecurityGate` protocol used by `Runner` for each entry.
+scanner-list variant, `type: cascade` selects ordered stages, and `type: graph`
+selects explicit single-path routing. At construction, `GateFactory` dispatches
+to the matching gate implementation; all three implement the `SecurityGate`
+protocol used by `Runner` for each entry.
 
 == Configuration lifecycle
 
 === Schema validation
 
 All configuration models live in `cerbia.core.config`: component records,
-`SimpleGateConfig`, `CascadeGateConfig`, `CascadeStageConfig`, and
-`GateType` (`simple`/`cascade`). `CerbIAConfig` is the discriminated root union.
+`SimpleGateConfig`, `CascadeGateConfig`, `CascadeStageConfig`, `GraphGateConfig`,
+and `GateType` (`simple`/`cascade`/`graph`). `CerbIAConfig` is the discriminated root union.
 Construct or directly validate simple models with `SimpleGateConfig` or
-`SimpleGateConfig.model_validate`; validate either variant with the adapter.
-Both root variants constrain `type` with a literal `GateType` member.
+`SimpleGateConfig.model_validate`; validate any variant with the adapter.
+Each root variant constrains `type` with a literal `GateType` member.
 
 `CONFIG_ADAPTER` is a Pydantic `TypeAdapter` over the `CerbIAConfig` discriminated
 union (`Field(discriminator="type")`). Its outer `BeforeValidator` copies in
 the simple tag only when `type` is absent; null or unknown tags are rejected,
 and the caller's mapping is not mutated. `parse_config` is a thin mapping
 entry point to this adapter; it does not dispatch variants itself. Serialized
-configs always include `type: simple` or `type: cascade`, including defaulted
-simple configs. The union JSON schema exposes its discriminator and both
-variants. Use the adapter for raw mappings, JSON, or already constructed models.
+configs always include the selected `type`, including defaulted simple configs.
+The union JSON schema exposes its discriminator and all variants. Use the
+adapter for raw mappings, JSON, or already constructed models.
 
 `parse_config` validates the root model before constructing components. Cascade
 roots reject simple-only `scanners`, `score_aggregator`, and `fail_fast`;
 simple roots reject `stages`. Unknown fields and the old `gate` wrapper are
 rejected. Component paths remain strings and `init_args` is forwarded to
-constructors. `Runner` requires at least one loader; both variants require
-scanners at construction, and each cascade stage requires its own scanners.
+constructors. `Runner` requires at least one loader; simple and cascade gates
+require scanners at construction, and each cascade stage and graph node requires
+its own scanners.
 
 === Component construction
 
@@ -53,7 +55,7 @@ scanners.
 
 == Flat configuration shapes
 
-Both variants keep the pipeline name, loaders, and preprocessors at the root.
+All three variants keep the pipeline name, loaders, and preprocessors at the root.
 The scanner and scoring fields distinguish their flat shapes:
 
 |===
@@ -66,6 +68,10 @@ The scanner and scoring fields distinguish their flat shapes:
 |Cascade (`type: cascade`)
 |`stages`, optional root `threshold`, `on_scanner_error`
 |Ordered stages with stage-owned scanners, aggregators, and score decisions.
+
+|Graph (`type: graph`)
+|`entry_node`, ordered `nodes`, optional `threshold`, `on_scanner_error`
+|Threshold-gated nodes with optional `goto` routes through a validated DAG.
 |===
 
 The simple variant retains its flat shape; see the
@@ -76,9 +82,15 @@ link:{repo-url}/blob/main/examples/cli-usage/cascade.cerbia.yaml[canonical
 cascade configuration]. These examples are illustrative, not calibrated
 policy. An early cascade allow can skip checks in later stages, so it does not
 provide the same checks as running every scanner in every stage.
+The link:{repo-url}/blob/main/examples/cli-usage/graph.cerbia.yaml[graph example]
+shows threshold-first local blocking and a triage route that combines a local
+score range (`0.2 <= score < 0.3`) with a historical raw finding-risk check for
+optional extra checks. Here, `score` is the current node's severity-weighted
+BLOCK aggregate; `finding.risk_score` is raw scanner risk. Graph conditions and
+limits are described in <<Graph variant fields and routing>>.
 
-These minimal configurations use the same loader and scanners; only the gate
-topology and its scoring fields differ. The cascade's first stage defers above
+The simple and cascade examples below use the same loader and scanners; only
+their topology and scoring fields differ. The cascade's first stage defers above
 `0.2`, and its final stage inherits root threshold `0.8`.
 
 [source,yaml]
@@ -198,10 +210,88 @@ and a flat findings list whose `stage` identifies the owner. Every executed
 finding appears once; unreached stages have no score. Simple output has
 `stages: null` and omits `finding.stage`.
 
+For graphs, unsupported known content types, missing evidence, aggregation
+failures, invalid aggregates, and routing failures are operational faults, not
+route decisions. `on_scanner_error: fail` propagates scanner or aggregator
+exceptions and raises `GraphExecutionError` for structured graph faults;
+`block` returns a terminal fault trace and does not continue to another node.
+Graph nodes may contain only WARN/PASS scanners: these produce a local BLOCK
+score of `0.0` and do not call the aggregator when no eligible scores exist.
+
+=== Graph variant fields and routing
+
+A graph root requires `entry_node` and a nonempty ordered `nodes` list. Each
+node requires a unique nonblank `id`, nonempty ordered `scanners`, a
+`score_aggregator`, and either its own `threshold` or an inherited root
+threshold. The root threshold is optional; a node threshold overrides it,
+including `0.0`, matching cascade inheritance. Node declaration order does not
+determine execution.
+
+Each node first checks its local severity-weighted BLOCK score. A score strictly
+greater than its resolved threshold blocks immediately, before routes are
+evaluated. Otherwise, routes are checked in order; each route has an optional
+`when` and a required `goto: <node-id>`. The first match selects the next node.
+A node may omit routes or have an empty list; if no route matches, the node
+allows. There are no terminal allow/block routes. Every declared node must be
+reachable and all edges, including unused conditional edges, must form an
+acyclic directed graph.
+
+Only nodes reached by the selected path run. A block or allow ends the path;
+unreached node checks do not run. First-match routes are evaluated only after a
+node passes its threshold. A conditionally skipped node may leave ancestor
+evidence unavailable on the chosen path; missing score or finding evidence is
+a nonmatch, not a zero score. Use `visited: false` to test absence explicitly.
+
+Conditions are one leaf or a nested `all`/`any`. A leaf may select the current
+node or an ancestor using `node`; ancestor availability on the chosen path is
+optional. Missing score or finding evidence is a nonmatch, not a zero score.
+Use `visited: false` to test absence explicitly. Graph history does not change
+the node's local aggregate, and no score or finding is automatically aggregated
+across history.
+
+Numeric comparisons require at least one bound, with at most one lower bound
+(`gt` or `ge`) and at most one upper bound (`lt` or `le`). Each boundary must
+be a finite strict number from zero through one. Both supplied bounds must
+match (AND): `score: {ge: 0.3, lt: 0.8}` means `0.3 <= score < 0.8`;
+the same contract applies to `finding.risk_score`. `ge` and `le` include
+equality; `gt` and `lt` exclude it. Lower bounds above upper bounds are invalid;
+equal bounds are legal only with `ge` and `le`, for exact equality.
+For score leaves, the value is the selected node's local aggregate
+of positive-risk BLOCK findings weighted by severity. For `finding.risk_score`,
+the value is the scanner's raw unweighted risk. A finding condition accepts only
+`scanner_id` (an exact match) and `risk_score`, with at least one required. Both
+filters must match the same finding. `action` and `severity` are scanner settings
+and public finding metadata, not route filters; supplying them in a finding
+condition is a configuration error. Finding existence alone does not mean detection.
+
+|===
+|Operator |Condition |Equality
+
+|`gt` |greater than |Does not match
+|`ge` |greater than or equal to |Matches
+|`lt` |less than |Does not match
+|`le` |less than or equal to |Matches
+|===
+
+The link:{repo-url}/blob/main/examples/cli-usage/graph.cerbia.yaml[executable
+graph configuration] uses local built-in scanners. Its BLOCK/LOW canary finding
+has raw risk `1.0`, which contributes `0.25` to the local BLOCK score. The
+triage route requires both `0.2 <= score < 0.3` and raw canary risk `>= 1.0`;
+the local score is the severity-weighted node aggregate, while `risk_score` is
+the unweighted scanner value. A local BLOCK score above a node's threshold
+causes blocking; raw risk is used only as an explicit routing predicate, not as
+a blocking shortcut. These example thresholds are synthetic, not calibrated.
+Operational faults produce `GraphNodeResult` trace categories and distinguish
+measured local scores from a synthetic fail-closed outer score when no local
+score exists. Custom scanner and aggregator code is trusted, runs in-process,
+and is not sandboxed. A valid DAG and a runnable example do not prove a security
+policy complete or safe.
+
 === Python configuration
 
 Python callers import `CerbIAConfig`, `SimpleGateConfig`, `CascadeGateConfig`,
-`CascadeStageConfig`, `GateType`, and `parse_config` from `cerbia.core.config`.
+`CascadeStageConfig`, `GraphGateConfig`, `GateType`, and `parse_config` from
+`cerbia.core.config`.
 Results use `StageResult` summaries (`id`, `result`, optional `score`)
 and flat findings with `stage`. Simple results include `stages: null`.
 
@@ -314,6 +404,7 @@ values are `text`, `url`, `code`, and `unknown`.
 |Entry type is `unknown` |Every scanner is eligible; each gate then follows its own decision rules.
 |A known entry type is listed in `content_types` |Scanner runs.
 |A known entry type is not listed |SimpleGate skips and records the incompatible scanner. CascadeGate treats the mismatch as an operational fault governed by `on_scanner_error` (`fail` raises; `block` returns an unsafe result).
+|A known entry type is not listed in a graph node |The graph treats the mismatch as an operational fault governed by `on_scanner_error`; it stops at that node and either propagates or returns a terminal block.
 |===
 
 For a cascade, a mismatch stops the reached stage: remaining scanners in that
@@ -328,7 +419,9 @@ The core `TextLoader` and `FileLoader` currently produce entries with an
 The score aggregator combines severity-weighted scores from positive `BLOCK`
 findings. SimpleGate uses one configured aggregator for its eligible findings;
 CascadeGate uses the aggregator configured on each stage for that stage's own
-findings. Choose an aggregator record and configure its options with
+findings; GraphGate uses the node's aggregator for that node only. Graph
+history never contributes to a node's local aggregate. With no eligible scores,
+a graph node's local score is `0.0` and its aggregator is not called. Choose an aggregator record and configure its options with
 `init_args`; see xref:components/score-aggregators.adoc[score aggregators] for strategies.
 
 [source,yaml]
@@ -366,7 +459,7 @@ Cascade stage execution and routing are described in
 
 == Validate configuration
 
-Validate either canonical flat configuration before scanning:
+Validate any canonical configuration before scanning:
 
 [source,bash]
 ----
@@ -376,6 +469,11 @@ cerbia validate examples/cli-usage/simple.cerbia.yaml
 [source,bash]
 ----
 cerbia validate examples/cli-usage/cascade.cerbia.yaml
+----
+
+[source,bash]
+----
+cerbia validate examples/cli-usage/graph.cerbia.yaml
 ----
 
 A successful command means the YAML mapping and root schema are valid, required

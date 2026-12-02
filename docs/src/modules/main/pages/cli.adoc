@@ -50,7 +50,7 @@ cerbia scan --config examples/cli-usage/simple.cerbia.yaml --text "Text to scan"
 |`--text`, `-t` |Repeatable inline input. Any supplied values replace configured loaders.
 |`--file`, `-f` |Repeatable file input. Any supplied values replace configured loaders.
 |`--output`, `-o` |Write JSON results to a path ending in `.json`; an existing file is overwritten.
-|`--threshold` |Override the root threshold for this invocation. Explicit cascade stage thresholds take precedence.
+|`--threshold` |Override the simple, cascade, or graph root threshold. Explicit node thresholds take precedence.
 |`--unsafe-only` |Show and serialize only unsafe entry results. It does not change scanner execution.
 |`--log-level` |`DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`.
 |`--log-file` |Write logs to this path instead of standard error; an existing file is overwritten.
@@ -75,7 +75,7 @@ remain unchanged. Invalid root values or resulting defer bands exit `2` before
 scanner construction. Simple threshold override behavior is unchanged.
 Set `defer_above` on every
 nonfinal stage and omit it on the final stage in YAML. Use
-`cerbia validate CONFIG.yaml` to construct and inspect either gate shape without
+`cerbia validate CONFIG.yaml` to construct and inspect any gate shape without
 loading entries or scanning them.
 
 `FileLoader` treats missing paths and extension-filtered paths as no entries,
@@ -109,6 +109,22 @@ and show `✓ SAFE`, `✗ UNSAFE`, `◇ DEFER`, or `⊘ NOT REACHED` in
 green/red/yellow/dim panels. Scored panels use a `score=` subtitle.
 Cascade required scanners fail or block rather than generating skipped records;
 simple gates retain their skipped-scanner rows.
+
+Graph JSON includes `nodes` with only visited nodes in execution order,
+their selected `goto` route indexes, implicit allow or threshold block, and any
+operational fault category. Implicit allow and threshold block traces omit a
+route index. Graph findings use `node` ownership. Each node's score is local; a
+history predicate does not aggregate earlier scores or findings. Operational
+blocks before a local score exists expose outer `aggregated_score: 1.0`, while
+the terminal visit has a `fault` and omits `score`. Faults after aggregation
+retain the measured local score. Graph topology and the configured routes are not repeated in
+the result. Simple and Cascade results omit `nodes` when absent. Result `nodes`
+contains visits, unlike configuration `nodes`, which declares the graph.
+
+[source,json]
+----
+{"nodes":[{"id":"triage","result":"goto","score":0.25,"route_index":0,"goto":"review"},{"id":"review","result":"block","score":0.7125}]}
+----
 
 [source,json]
 ----
@@ -152,4 +168,12 @@ cerbia scan -c examples/cli-usage/simple.cerbia.yaml -f input.txt --unsafe-only 
 
 # Inspect a configuration before running it.
 cerbia validate examples/cli-usage/simple.cerbia.yaml --log-level DEBUG
+
+# Validate and scan the history-routed graph using its configured inputs.
+cerbia validate examples/cli-usage/graph.cerbia.yaml
+cerbia scan --config examples/cli-usage/graph.cerbia.yaml
+
+# CLI text and file inputs replace configured loaders for this invocation.
+cerbia scan -c examples/cli-usage/graph.cerbia.yaml -t "A short message" -o graph.json
+cerbia scan -c examples/cli-usage/graph.cerbia.yaml -f input.txt --unsafe-only -o graph-unsafe.json
 ----

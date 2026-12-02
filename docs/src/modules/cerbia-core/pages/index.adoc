@@ -4,7 +4,7 @@
 `cerbia-core` provides `cerbia.core`, the configurable pipeline used by CerbIA
 integrations. It includes entries, loaders, preprocessors, scanners, score
 aggregators, configuration models, `Runner`, and the `SecurityGate` protocol with
-its `SimpleGate` and `CascadeGate` implementations.
+its `SimpleGate`, `CascadeGate`, and `GraphGate` implementations.
 
 == Install
 
