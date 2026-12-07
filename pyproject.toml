@@ -12,9 +12,9 @@ dev = [
     "pytest-cov==7.1.0",
     "pytest-mock==3.17.0",
     "reuse[charset-normalizer]==6.3.0",
-    "ruff==0.17.5",
-    "ty==0.0.102",
-    "typer==0.28.0",
+    "ruff==0.17.6",
+    "ty==0.0.115",
+    "typer==0.29.3",
 ]
 
 examples = [
